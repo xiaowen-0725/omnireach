@@ -1,0 +1,31 @@
+provider_id: tavily
+display_name: "Tavily AI Search API"
+tier: 2
+gear: 4
+protocol: rest_json
+base_url: "https://api.tavily.com"
+requires_env:
+  - TAVILY_API_KEY
+platforms:
+  - x
+  - wechat_mp
+  - web_global
+capabilities:
+  - search_content
+quota_policy:
+  period: monthly
+  free_cap_calls: 1000
+cost_model:
+  currency: USD
+  unit: per_call
+  unit_price: 0.008
+endpoints:
+  search_global:
+    method: POST
+    path: "/search"
+  search_x:
+    method: POST
+    path: "/search"
+  search_wechat:
+    method: POST
+    path: "/search"

@@ -1,0 +1,25 @@
+provider_id: dataxapi
+display_name: "DataXAPI 社媒与公众号数据网关 (dataxapi.com)"
+tier: 2
+gear: 4
+protocol: rest_json
+base_url: "https://api.dataxapi.com"
+requires_env:
+  - DATAXAPI_KEY
+platforms:
+  - wechat_mp
+  - wechat_channels
+  - xiaohongshu
+  - douyin
+  - weibo
+capabilities:
+  - search_content
+  - fetch_detail
+  - watch_entities
+quota_policy:
+  period: lifetime
+  free_cap_calls: 333
+cost_model:
+  currency: CNY
+  unit: per_call
+  unit_price: 0.03

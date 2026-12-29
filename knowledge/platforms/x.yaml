@@ -1,0 +1,73 @@
+platform: x
+display_name: "X (Twitter)"
+preferred_language: en
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: native_search
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: opencli_bridge
+        endpoint_id: twitter_search
+        dialect: x_web_graphql
+        gear: 2
+        tier: 0
+        verified: true
+      - provider_id: ego_browser
+        endpoint_id: x_dom_search
+        dialect: x_web_graphql
+        gear: 3
+        tier: 0
+        verified: true
+      - provider_id: monid
+        endpoint_id: x_search
+        dialect: x_api_v2
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: glasser
+        endpoint_id: x_search
+        dialect: x_api_v2
+        gear: 4
+        tier: 3
+        verified: false
+
+  - id: semantic_x
+    kind: semantic_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: exa_mcp
+        endpoint_id: web_search_x
+        dialect: exa_site_x
+        gear: 1
+        tier: 1
+        verified: true
+      - provider_id: tavily
+        endpoint_id: search_x
+        dialect: tavily_api
+        gear: 4
+        tier: 2
+        verified: false
+
+  - id: builder_entities
+    kind: entity_pool
+    primary: false
+    method: ENTITY_SCAN
+    chain:
+      - provider_id: follow_builders
+        endpoint_id: feed_x
+        dialect: entity_filter
+        gear: 1
+        tier: 0
+        verified: true
+      - provider_id: twitter_cli
+        endpoint_id: user_posts
+        dialect: entity_filter
+        gear: 1
+        tier: 0
+        verified: true

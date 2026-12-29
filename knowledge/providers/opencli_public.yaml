@@ -1,0 +1,13 @@
+provider_id: opencli_public
+display_name: "OpenCLI Public HTTP Adapters (No Browser Bridge Required)"
+tier: 0
+gear: 1
+protocol: local_cli
+requires_bin:
+  - opencli
+requires_opencli_bridge: false
+platforms:
+  - github
+  - hn
+capabilities:
+  - hot_rankings

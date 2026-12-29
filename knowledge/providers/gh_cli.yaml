@@ -1,0 +1,12 @@
+provider_id: gh_cli
+display_name: "GitHub Official CLI (gh)"
+tier: 0
+gear: 1
+protocol: local_cli
+requires_bin:
+  - gh
+platforms:
+  - github
+capabilities:
+  - search_content
+  - hot_rankings

@@ -1,0 +1,20 @@
+provider_id: glasser
+display_name: "Glasser.ai Data & Social API Broker"
+tier: 3
+gear: 4
+protocol: broker_gateway
+base_url: "https://api.glasser.ai/v1"
+requires_env:
+  - GLASSER_API_KEY
+platforms:
+  - x
+  - reddit
+  - youtube
+  - web_global
+capabilities:
+  - search_content
+  - fetch_detail
+cost_model:
+  currency: USD
+  unit: per_call
+  unit_price: 0.01

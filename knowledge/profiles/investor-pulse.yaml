@@ -1,0 +1,25 @@
+id: investor-pulse
+display_name: "投研交叉核验与热点追踪"
+description: "强调独立原始出处去重、多源交叉核验与正反观点平衡。"
+default_platforms:
+  - aihot
+  - x
+  - hn
+  - github
+  - wechat_mp
+  - web_global
+required_platforms:
+  - aihot
+  - hn
+  - github
+  - wechat_mp
+required_roles:
+  - discovery
+  - corroboration
+  - counter
+min_required_coverage_ratio: 0.8
+sampling_budget:
+  max_browser_actions: 10
+  discovery_ratio: 0.50
+  verification_ratio: 0.35
+  discussions_ratio: 0.15

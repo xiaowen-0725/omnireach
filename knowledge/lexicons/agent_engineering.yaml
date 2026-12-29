@@ -1,0 +1,97 @@
+domain: agent_engineering
+version: "3.0"
+concepts:
+  - id: claude_code_and_mcp
+    triggers:
+      - claude code
+      - mcp
+      - model context protocol
+      - agent skill
+      - agent skills
+      - codex
+    relations:
+      CROSS_LANG:
+        - "Claude Code MCP workflow"
+        - "Agent Skills CLI architecture"
+        - "Codex CLI agent workflow"
+      ALIAS:
+        - MCP服务编排
+        - Agent技能实战
+      PAIN:
+        - MCP配置报错
+        - Token消耗太快
+        - 上下文窗口爆了
+      ENTITY:
+        - Anthropic
+        - Claude Code
+        - OpenAI Codex
+        - Cursor
+
+  - id: browser_agent_automation
+    triggers:
+      - 浏览器自动化
+      - opencli
+      - ego-browser
+      - 网页抓取
+      - 免api搜索
+    relations:
+      CROSS_LANG:
+        - "AI browser automation CLI"
+        - "authenticated browser bridge agent"
+        - "Playwright MCP agent"
+      ALIAS:
+        - 复用登录态自动化
+        - 浏览器Agent接管
+      PAIN:
+        - 反爬拦截403
+        - 登录态总是掉线
+        - 接口收费太贵
+      ENTITY:
+        - OpenCLI
+        - Browser Use
+        - Stagehand
+        - Playwright
+
+  - id: second_brain_knowledge
+    triggers:
+      - 知识库
+      - 个人知识库
+      - 第二大脑
+      - obsidian
+      - rag
+    relations:
+      CROSS_LANG:
+        - "personal knowledge base AI agent"
+        - "local markdown second brain LLM"
+      ALIAS:
+        - AI知识库沉淀
+        - 本地双链笔记工作流
+      PAIN:
+        - 收藏夹吃灰从来不看
+        - 笔记太多检索不到
+      ENTITY:
+        - Obsidian
+        - NotebookLM
+        - Mem0
+
+  - id: multi_source_search
+    triggers:
+      - 多源搜索
+      - 聚合搜索
+      - agent-reach
+      - omnireach
+      - 全网调研
+    relations:
+      CROSS_LANG:
+        - "multi-source AI search router"
+        - "federated agent research CLI"
+      ALIAS:
+        - 全网跨平台情报聚合
+        - 多渠道容灾搜索
+      PAIN:
+        - 单一搜索搜不到公众号小红书
+        - 搜索结果全是SEO垃圾农场
+      ENTITY:
+        - Exa
+        - Tavily
+        - Perplexity

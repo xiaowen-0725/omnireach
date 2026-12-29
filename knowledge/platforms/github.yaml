@@ -1,0 +1,43 @@
+platform: github
+display_name: "GitHub"
+preferred_language: en
+default_method: TIME_SLICE
+required_fields:
+  - title
+  - url
+tracks:
+  - id: recent_repos
+    kind: native_index
+    primary: true
+    method: TIME_SLICE
+    chain:
+      - provider_id: gh_cli
+        endpoint_id: search_repos_timeslice
+        dialect: github_gh_cli
+        gear: 1
+        tier: 0
+        verified: true
+
+  - id: keyword_repos
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: gh_cli
+        endpoint_id: search_repos_keyword
+        dialect: github_gh_cli
+        gear: 1
+        tier: 0
+        verified: true
+
+  - id: trending_board
+    kind: ranking_board
+    primary: false
+    method: RANKING_SCAN
+    chain:
+      - provider_id: opencli_public
+        endpoint_id: github_trending
+        dialect: ranking_filter
+        gear: 1
+        tier: 0
+        verified: true

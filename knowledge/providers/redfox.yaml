@@ -1,0 +1,32 @@
+provider_id: redfox
+display_name: "红狐 RedFoxHub 全平台社媒 MCP (redfox.hk)"
+tier: 3
+gear: 4
+protocol: streamable_http_mcp
+requires_env:
+  - REDFOX_API_KEY
+platforms:
+  - wechat_mp
+  - wechat_channels
+  - xiaohongshu
+  - douyin
+  - bilibili
+  - weibo
+  - zhihu
+capabilities:
+  - search_content
+  - fetch_detail
+  - fetch_discussions
+  - watch_entities
+cost_model:
+  currency: CNY
+  unit: per_call
+  unit_price: 0.05
+mcp_endpoints:
+  wechat_mp: "https://mcp.redfox.hk/wechat/mcp"
+  xiaohongshu: "https://mcp.redfox.hk/xiaohongshu/mcp"
+  douyin: "https://mcp.redfox.hk/douyin/mcp"
+  bilibili: "https://mcp.redfox.hk/bilibili/mcp"
+auth_header:
+  name: "REDFOX_API_KEY"
+  env: "REDFOX_API_KEY"

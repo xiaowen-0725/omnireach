@@ -1,0 +1,31 @@
+platform: hn
+display_name: "Hacker News"
+preferred_language: en
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: algolia_time_search
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: hn_algolia
+        endpoint_id: search
+        dialect: hn_algolia
+        gear: 1
+        tier: 0
+        verified: true
+
+  - id: frontpage_scan
+    kind: ranking_board
+    primary: false
+    method: RANKING_SCAN
+    chain:
+      - provider_id: opencli_public
+        endpoint_id: hackernews_ranking
+        dialect: hn_ranking_scan
+        gear: 1
+        tier: 0
+        verified: true

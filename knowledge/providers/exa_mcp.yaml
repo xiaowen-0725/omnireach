@@ -1,0 +1,13 @@
+provider_id: exa_mcp
+display_name: "Exa Neural Search (via mcporter MCP)"
+tier: 1
+gear: 1
+protocol: mcporter_cli
+requires_bin:
+  - mcporter
+platforms:
+  - x
+  - wechat_mp
+  - web_global
+capabilities:
+  - search_content

@@ -1,0 +1,20 @@
+provider_id: monid
+display_name: "Monid.ai Unified Capability Broker"
+tier: 3
+gear: 4
+protocol: broker_gateway
+base_url: "https://api.monid.ai/v1"
+requires_env:
+  - MONID_API_KEY
+platforms:
+  - x
+  - reddit
+  - youtube
+  - web_global
+capabilities:
+  - search_content
+  - fetch_detail
+cost_model:
+  currency: USD
+  unit: per_call
+  unit_price: 0.01

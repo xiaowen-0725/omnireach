@@ -1,0 +1,15 @@
+provider_id: ego_browser
+display_name: "EGO-Browser (ego-lite) TaskSpace Live DOM Gear"
+tier: 0
+gear: 3
+protocol: ego_browser_cli
+requires_bin:
+  - ego-browser
+platforms:
+  - x
+  - xiaohongshu
+  - wechat_mp
+  - douyin
+capabilities:
+  - search_content
+  - fetch_detail

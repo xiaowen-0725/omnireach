@@ -1,0 +1,20 @@
+provider_id: gnews
+display_name: "GNews Global News API"
+tier: 2
+gear: 4
+protocol: rest_json
+base_url: "https://gnews.io/api/v4"
+requires_env:
+  - GNEWS_API_KEY
+platforms:
+  - web_global
+capabilities:
+  - search_content
+  - hot_rankings
+quota_policy:
+  period: daily
+  free_cap_calls: 100
+cost_model:
+  currency: USD
+  unit: per_call
+  unit_price: 0.01

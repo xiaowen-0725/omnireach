@@ -1,0 +1,22 @@
+id: tech-radar
+display_name: "技术架构与开源趋势雷达"
+description: "追踪一手开源项目、Hacker News 工程讨论与 AIHOT 精选前沿技术动态。"
+default_platforms:
+  - github
+  - hn
+  - x
+  - aihot
+  - web_global
+required_platforms:
+  - github
+  - hn
+  - aihot
+required_roles:
+  - discovery
+  - primary
+min_required_coverage_ratio: 0.8
+sampling_budget:
+  max_browser_actions: 6
+  discovery_ratio: 0.60
+  verification_ratio: 0.30
+  discussions_ratio: 0.10

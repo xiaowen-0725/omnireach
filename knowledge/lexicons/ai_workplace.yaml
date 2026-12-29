@@ -1,0 +1,120 @@
+domain: ai_workplace
+version: "3.0"
+concepts:
+  - id: weekly_report
+    triggers:
+      - 写周报
+      - 周报
+      - 工作总结
+      - 绩效自评
+      - 述职报告
+    relations:
+      CROSS_LANG:
+        - "automate weekly status report AI"
+        - "weekly standup summary workflow"
+      ALIAS:
+        - 自动生成周报
+        - 打工人周报工作流
+      PAIN:
+        - 周报不知道写什么
+        - 自动汇总工作周报
+        - 绩效自评怎么写
+        - 述职报告没亮点
+      ENTITY:
+        - Claude Code
+        - Notion AI
+        - 飞书智能伙伴
+      NEGATIVE:
+        - 小说解说
+        - 电视剧总结
+        - 娱乐八卦
+
+  - id: meeting_notes
+    triggers:
+      - 会议纪要
+      - 整理会议记录
+      - 录音转文字
+      - 开会记录
+    relations:
+      CROSS_LANG:
+        - "AI meeting notes workflow"
+        - "transcribe meeting action items AI"
+      ALIAS:
+        - 自动会议纪要
+        - 录音整理待办
+      PAIN:
+        - 开会来不及记笔记
+        - 会议录音整理太慢
+        - 领导讲话抓不住重点
+      ENTITY:
+        - Granola
+        - Plaud
+        - 飞书妙记
+
+  - id: slide_presentation
+    triggers:
+      - 做PPT
+      - 做汇报PPT
+      - 生成幻灯片
+      - PPT排版
+    relations:
+      CROSS_LANG:
+        - "AI slide deck generator workflow"
+        - "markdown to presentation AI"
+      ALIAS:
+        - 一键生成汇报PPT
+        - AI演示文稿
+      PAIN:
+        - 熬夜改PPT排版
+        - 汇报PPT太丑
+        - Word一键转PPT
+      ENTITY:
+        - Gamma
+        - Slidev
+        - Kimi
+
+  - id: spreadsheet_analysis
+    triggers:
+      - 做Excel
+      - 处理表格
+      - 做数据看板
+      - 对账
+      - Excel公式
+    relations:
+      CROSS_LANG:
+        - "AI spreadsheet automation workflow"
+        - "natural language to Excel analysis"
+      ALIAS:
+        - 表格自动清洗
+        - AI写复杂公式
+      PAIN:
+        - Excel公式总报错
+        - 手动对账太崩溃
+        - 几万行表格卡死
+      ENTITY:
+        - Claude Excel
+        - ChatGPT Data Analysis
+
+  - id: creator_topic_research
+    triggers:
+      - 自媒体选题
+      - 爆款选题
+      - 信息差
+      - 找选题
+      - 对标博主
+    relations:
+      CROSS_LANG:
+        - "creator topic research workflow"
+        - "outlier video finder AI"
+        - "content gap analysis workflow"
+      ALIAS:
+        - 选题蓝海挖掘
+        - 跨平台爆款雷达
+      PAIN:
+        - 选题枯竭不知道拍什么
+        - 到处找素材太费时间
+        - 怎么找低粉爆款
+      ENTITY:
+        - 1of10
+        - YouTube Studio
+        - Substack

@@ -1,0 +1,14 @@
+provider_id: dailyhot
+display_name: "DailyHot Self-Hosted Hot Rankings API"
+tier: 0
+gear: 1
+protocol: rest_json
+requires_env:
+  - DAILYHOT_BASE_URL
+platforms:
+  - weibo
+  - zhihu
+  - bilibili
+  - douyin
+capabilities:
+  - hot_rankings

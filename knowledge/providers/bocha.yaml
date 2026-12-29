@@ -1,0 +1,27 @@
+provider_id: bocha
+display_name: "博查 Bocha 中文全网与微信语义搜索"
+tier: 2
+gear: 4
+protocol: rest_json
+base_url: "https://api.bochaai.com/v1"
+requires_env:
+  - BOCHA_API_KEY
+platforms:
+  - wechat_mp
+  - web_global
+capabilities:
+  - search_content
+quota_policy:
+  period: monthly
+  free_cap_calls: 200
+cost_model:
+  currency: CNY
+  unit: per_call
+  unit_price: 0.04
+endpoints:
+  search_wechat:
+    method: POST
+    path: "/web-search"
+  search_global:
+    method: POST
+    path: "/web-search"

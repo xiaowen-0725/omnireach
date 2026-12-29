@@ -1,0 +1,26 @@
+id: product-intel
+display_name: "产品竞品与用户痛点情报"
+description: "聚焦真实用户吐槽、求助热评与替代方案对比，服务产品需求挖掘与竞品体验拆解。"
+default_platforms:
+  - x
+  - hn
+  - github
+  - xiaohongshu
+  - bilibili
+  - wechat_mp
+  - web_global
+required_platforms:
+  - x
+  - hn
+  - xiaohongshu
+  - bilibili
+required_roles:
+  - discovery
+  - demand
+  - counter
+min_required_coverage_ratio: 0.75
+sampling_budget:
+  max_browser_actions: 12
+  discovery_ratio: 0.50
+  verification_ratio: 0.25
+  discussions_ratio: 0.25

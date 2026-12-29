@@ -1,0 +1,20 @@
+provider_id: metaso
+display_name: "秘塔 Metaso 中文搜索 API"
+tier: 2
+gear: 4
+protocol: rest_json
+base_url: "https://metaso.cn/api/v1"
+requires_env:
+  - METASO_API_KEY
+platforms:
+  - wechat_mp
+  - web_global
+capabilities:
+  - search_content
+quota_policy:
+  period: monthly
+  free_cap_calls: 200
+cost_model:
+  currency: CNY
+  unit: per_call
+  unit_price: 0.03

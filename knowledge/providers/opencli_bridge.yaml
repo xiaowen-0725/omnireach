@@ -1,0 +1,16 @@
+provider_id: opencli_bridge
+display_name: "OpenCLI Chrome Browser Bridge (127.0.0.1:19825)"
+tier: 0
+gear: 2
+protocol: local_cli
+requires_bin:
+  - opencli
+requires_opencli_bridge: true
+platforms:
+  - x
+  - xiaohongshu
+  - wechat_mp
+capabilities:
+  - search_content
+  - fetch_detail
+  - fetch_discussions

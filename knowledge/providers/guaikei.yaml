@@ -1,0 +1,25 @@
+provider_id: guaikei
+display_name: "怪客 GUAIKEI 社交情报与视频理解 (guaikei.com)"
+tier: 3
+gear: 4
+protocol: rest_json
+base_url: "https://api.guaikei.com"
+requires_env:
+  - GUAIKEI_API_TOKEN
+platforms:
+  - xiaohongshu
+  - douyin
+  - bilibili
+capabilities:
+  - search_content
+  - fetch_discussions
+  - extract_video_transcript
+cost_model:
+  currency: CNY
+  unit: per_call
+  unit_price: 0.09
+video_transcript_cost_model:
+  currency: CNY
+  unit: per_duration_10s
+  unit_price: 0.068
+  default_duration_sec: 300

@@ -1,0 +1,11 @@
+provider_id: twitter_cli
+display_name: "twitter-cli (Entity Timeline & Posts)"
+tier: 0
+gear: 1
+protocol: local_cli
+requires_bin:
+  - twitter
+platforms:
+  - x
+capabilities:
+  - watch_entities

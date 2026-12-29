@@ -1,0 +1,33 @@
+platform: aihot
+display_name: "AIHOT 垂直科技精选聚合"
+preferred_language: auto
+default_method: KEYWORD_SEARCH
+max_window_days: 7
+is_aggregator: true
+required_fields:
+  - title
+  - url
+tracks:
+  - id: curated_feed_and_search
+    kind: curated_hub
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: aihot
+        endpoint_id: agent_feed
+        dialect: aihot_openapi
+        gear: 1
+        tier: 0
+        verified: true
+
+  - id: hot_topics_cluster
+    kind: ranking_board
+    primary: false
+    method: RANKING_SCAN
+    chain:
+      - provider_id: aihot
+        endpoint_id: hot_topics
+        dialect: aihot_openapi
+        gear: 1
+        tier: 0
+        verified: true

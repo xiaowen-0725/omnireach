@@ -1,0 +1,27 @@
+id: creator-topic
+display_name: "自媒体选题与供需蓝海雷达"
+description: "对标海外高共振源头与国内主流内容阵地，识别需求强、供给稀缺的选题蓝海与爆款切口。"
+default_platforms:
+  - x
+  - github
+  - hn
+  - bilibili
+  - xiaohongshu
+  - wechat_mp
+  - aihot
+required_platforms:
+  - x
+  - github
+  - bilibili
+  - xiaohongshu
+  - wechat_mp
+required_roles:
+  - discovery
+  - demand
+  - supply
+min_required_coverage_ratio: 0.8
+sampling_budget:
+  max_browser_actions: 12
+  discovery_ratio: 0.55
+  verification_ratio: 0.25
+  discussions_ratio: 0.20

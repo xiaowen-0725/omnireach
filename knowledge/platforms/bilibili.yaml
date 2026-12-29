@@ -1,0 +1,37 @@
+platform: bilibili
+display_name: "哔哩哔哩 (Bilibili)"
+preferred_language: zh
+default_method: KEYWORD_SEARCH
+degraded_terms:
+  - 写总结
+  - 写邮件
+  - 写方案
+  - 写日报
+  - 读合同
+required_fields:
+  - title
+  - url
+tracks:
+  - id: video_search_enriched
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: bili_cli
+        endpoint_id: video_search
+        dialect: bilibili_cli
+        gear: 1
+        tier: 0
+        verified: true
+      - provider_id: redfox
+        endpoint_id: bilibili_search
+        dialect: bilibili_cli
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: guaikei
+        endpoint_id: bilibili_search
+        dialect: bilibili_cli
+        gear: 4
+        tier: 3
+        verified: false

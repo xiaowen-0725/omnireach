@@ -1,0 +1,23 @@
+provider_id: tophub_api
+display_name: "今日热榜 OpenAPI (tophubdata.com)"
+tier: 2
+gear: 4
+protocol: rest_json
+base_url: "https://api.tophubdata.com"
+requires_env:
+  - TOPHUB_API_KEY
+platforms:
+  - wechat_mp
+  - weibo
+  - zhihu
+  - xiaohongshu
+capabilities:
+  - hot_rankings
+  - search_content
+quota_policy:
+  period: daily
+  free_cap_calls: 50
+cost_model:
+  currency: CNY
+  unit: per_call
+  unit_price: 0.02

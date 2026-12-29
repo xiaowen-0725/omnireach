@@ -1,0 +1,12 @@
+provider_id: bili_cli
+display_name: "Bilibili CLI + Public Stat/Reply API"
+tier: 0
+gear: 1
+protocol: local_cli
+requires_bin:
+  - bili
+platforms:
+  - bilibili
+capabilities:
+  - search_content
+  - fetch_discussions

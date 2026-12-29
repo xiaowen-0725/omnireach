@@ -1,0 +1,67 @@
+platform: wechat_mp
+display_name: "微信公众号 (WeChat MP)"
+preferred_language: zh
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: sogou_and_browser
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: opencli_bridge
+        endpoint_id: weixin_search
+        dialect: wechat_sogou
+        gear: 2
+        tier: 0
+        verified: true
+      - provider_id: ego_browser
+        endpoint_id: weixin_sogou_dom
+        dialect: wechat_sogou
+        gear: 3
+        tier: 0
+        verified: true
+      - provider_id: redfox
+        endpoint_id: wechat_search
+        dialect: wechat_sogou
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: dataxapi
+        endpoint_id: wechat_search
+        dialect: wechat_sogou
+        gear: 4
+        tier: 2
+        verified: false
+
+  - id: semantic_wechat
+    kind: semantic_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: exa_mcp
+        endpoint_id: web_search_wechat
+        dialect: exa_site_wechat
+        gear: 1
+        tier: 1
+        verified: true
+      - provider_id: bocha
+        endpoint_id: search_wechat
+        dialect: wechat_sogou
+        gear: 4
+        tier: 2
+        verified: false
+      - provider_id: metaso
+        endpoint_id: search_wechat
+        dialect: wechat_sogou
+        gear: 4
+        tier: 2
+        verified: false
+      - provider_id: tavily
+        endpoint_id: search_wechat
+        dialect: tavily_api
+        gear: 4
+        tier: 2
+        verified: false

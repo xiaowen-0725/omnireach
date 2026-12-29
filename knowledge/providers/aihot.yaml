@@ -1,0 +1,33 @@
+provider_id: aihot
+display_name: "AIHOT 科技与 AI 精选聚合 (aihot.news)"
+tier: 0
+gear: 1
+protocol: rest_json
+base_url: "https://aihot.news"
+license_scope: non_commercial_only
+max_window_days: 7
+platforms:
+  - aihot
+capabilities:
+  - search_content
+  - hot_rankings
+rate_limit_group:
+  id: aihot_public_ip
+  max_per_hour: 150
+status_map:
+  "429": "15m"
+  "566": "1h"
+  "567": "1h"
+headers:
+  User-Agent: "aihot-api/2.0.0"
+endpoints:
+  agent_feed:
+    method: GET
+    path: "/api/v1/items"
+    timeout_sec: 20
+    aggregator_unwrap: true
+  hot_topics:
+    method: GET
+    path: "/api/v1/hot-topics"
+    timeout_sec: 15
+    aggregator_unwrap: false

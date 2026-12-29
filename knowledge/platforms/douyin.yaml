@@ -1,0 +1,37 @@
+platform: douyin
+display_name: "抖音 (Douyin)"
+preferred_language: zh
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: video_search
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: ego_browser
+        endpoint_id: douyin_dom_search
+        dialect: douyin_short
+        gear: 3
+        tier: 0
+        verified: true
+      - provider_id: redfox
+        endpoint_id: douyin_search
+        dialect: douyin_short
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: guaikei
+        endpoint_id: douyin_search
+        dialect: douyin_short
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: dataxapi
+        endpoint_id: douyin_search
+        dialect: douyin_short
+        gear: 4
+        tier: 2
+        verified: false

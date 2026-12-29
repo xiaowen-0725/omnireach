@@ -1,0 +1,11 @@
+provider_id: follow_builders
+display_name: "Follow-Builders Curated AI Builder X Feed"
+tier: 0
+gear: 1
+protocol: rest_json
+base_url: "https://raw.githubusercontent.com/zarazhangrui/follow-builders/main"
+platforms:
+  - x
+capabilities:
+  - watch_entities
+  - search_content

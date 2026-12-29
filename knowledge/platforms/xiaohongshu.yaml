@@ -1,0 +1,43 @@
+platform: xiaohongshu
+display_name: "小红书 (Xiaohongshu)"
+preferred_language: zh
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: note_search
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: opencli_bridge
+        endpoint_id: xhs_search
+        dialect: xhs_short
+        gear: 2
+        tier: 0
+        verified: true
+      - provider_id: ego_browser
+        endpoint_id: xhs_dom_search
+        dialect: xhs_short
+        gear: 3
+        tier: 0
+        verified: true
+      - provider_id: redfox
+        endpoint_id: xhs_search
+        dialect: xhs_short
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: guaikei
+        endpoint_id: xhs_search
+        dialect: xhs_short
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: dataxapi
+        endpoint_id: xhs_search
+        dialect: xhs_short
+        gear: 4
+        tier: 2
+        verified: false

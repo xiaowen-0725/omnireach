@@ -1,0 +1,11 @@
+provider_id: hn_algolia
+display_name: "Hacker News Algolia Search API"
+tier: 0
+gear: 1
+protocol: rest_json
+base_url: "https://hn.algolia.com/api/v1"
+platforms:
+  - hn
+capabilities:
+  - search_content
+  - hot_rankings
