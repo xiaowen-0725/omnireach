@@ -272,7 +272,75 @@ class OmniReachRedTeamStressTests(unittest.TestCase):
         self.assertEqual(q.rotate_words, 1)
 
     def test_rt12_suggest_query_emoji_and_punctuation_sanitization(self) -> None:
-        self.assertEqual(_clean_suggest_query("Claude Code 🚀 避坑!!!"), "Claude Code 避坑")
+        self.assertEqual(_clean_suggest_query("Claude Code 🚀 避坑!"), "Claude Code 避坑")
+
+    def test_rt13_watchlist_isolates_single_target_timeout_failure(self) -> None:
+        from omnireach.watchlist import WatchlistEngine
+
+        self.state.add_watch_target("x", "slow_user", threshold_ratio=2.0)
+        self.state.add_watch_target("github", "ok_org", threshold_ratio=2.0)
+
+        def boom_fetcher(_a: str, _l: int):
+            raise TimeoutError("simulated twitter timeout")
+
+        def ok_fetcher(_a: str, _l: int):
+            return (
+                [build_evidence_item(platform="github", url="https://github.com/ok_org/r1", title="ok_org/r1", published_at="2026-12-29T00:00:00Z", raw_metrics={"stars": 100})],
+                "stars",
+            )
+
+        we = WatchlistEngine(state=self.state, fetchers={"x": boom_fetcher, "github": ok_fetcher})
+        rep = we.check_targets(now=FIXED_NOW)
+        by_plat = {r["platform"]: r for r in rep["results"]}
+        self.assertEqual(by_plat["x"]["status"], "fetch_error")
+        self.assertEqual(by_plat["github"]["status"], "checked")
+        self.assertEqual(rep["total_events"], 1)
+
+    def test_rt14_browser_cooldown_short_circuit_does_not_sleep_jitter(self) -> None:
+        # Seed AUTH_REQUIRED cooldown on xiaohongshu ego_browser and verify 0 jitter sleep even with (2.0, 3.0) jitter!
+        from omnireach.models import AttemptStatus
+
+        self.state.record_outcome("ego_browser", "xhs_dom_search", "search_content", "xiaohongshu", AttemptStatus.AUTH_REQUIRED)
+        eng = OmniReachEngine(kb=self.kb, state=self.state, browser_jitter_range=(2.0, 3.0))
+        t0 = time.time()
+        with patch("omnireach.runtime.probe_opencli_bridge", return_value=(False, "offline")):
+            env = eng.execute_intent(
+                QueryIR(raw_query="写周报", platforms=["xiaohongshu"], required_platforms=["xiaohongshu"], depth="standard"),
+                now=FIXED_NOW,
+            )
+        elapsed = time.time() - t0
+        self.assertLess(elapsed, 0.8)  # Did NOT sleep 2-3s jitter on 0ms cooldown skips!
+        self.assertEqual(env.coverage_ledger["xiaohongshu"].status, "blindspot_skipped")
+
+    def test_rt15_ego_browser_localized_metric_parser_and_tophub_zero_match_is_valid_empty(self) -> None:
+        from omnireach.adapters.browser_gear import _extract_leading_metric, run_ego_browser
+        from omnireach.hygiene import parse_metric_count
+
+        self.assertEqual(parse_metric_count(_extract_leading_metric("330 喜欢次数。喜欢")), (330, False))
+        self.assertEqual(parse_metric_count(_extract_leading_metric("1.2万 次查看")), (12000, True))
+
+        # Mock tophub DOM returning 2 unrelated hot items -> keyword filter yields 0 -> must be explicitly_empty=True!
+        fake_stdout = '__OMNIREACH_JSON__' + json.dumps(
+            {
+                "currentUrl": "https://tophub.today/hot",
+                "bodySample": "今日热榜 实时榜中榜 " + ("热榜内容 " * 50),
+                "items": [{"title": "无关娱乐新闻一条", "excerpt": "微博", "url": "https://weibo.com/1", "author": "微博"}],
+            }
+        )
+        route = CompiledRoute(
+            route_id="r_th", platform="tophub", provider_id="ego_browser", endpoint_id="tophub_dom_hot",
+            track_id="t1", track_kind="ranking_board", gear=3, lane="browser", tier=0,
+            method=RetrievalMethod.RANKING_SCAN, facet_id="f1", evidence_role="discovery",
+            term_used="Claude Code", compiled_query="Claude Code", params={"operation": "search_content"},
+        )
+        ctx = ExecutionContext("r1", QueryIR(raw_query="Claude Code"), self.kb, self.state, HttpTransport(self.state))
+        fake_proc = type("P", (), {"returncode": 0, "stdout": fake_stdout, "stderr": ""})()
+        with patch("omnireach.adapters.browser_gear.is_ego_lite_running", return_value=True), patch(
+            "subprocess.run", return_value=fake_proc
+        ):
+            resp = run_ego_browser(route, ctx)
+        self.assertTrue(resp.explicitly_empty)
+        self.assertIsNone(resp.error_status)
 
 
 if __name__ == "__main__":

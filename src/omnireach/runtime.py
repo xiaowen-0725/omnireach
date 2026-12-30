@@ -387,8 +387,8 @@ class OmniReachEngine:
 
         # Lane A: Parallel fast tracks with non-blocking soft deadline (shutdown wait=False avoids Slowloris stall!)
         if fast_tracks:
-            soft_deadline = 22.0 if intent.depth == "thorough" else 15.0
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(fast_tracks)))
+            soft_deadline = 22.0 if (intent.depth == "thorough" or len(fast_tracks) >= 8) else 15.0
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(10, len(fast_tracks)))
             try:
                 fut_map = {pool.submit(self._run_track_chain, chain, ctx): chain for chain in fast_tracks}
                 done, not_done = concurrent.futures.wait(fut_map.keys(), timeout=soft_deadline)
@@ -437,6 +437,7 @@ class OmniReachEngine:
         # Lane B: Paced serial browser tracks with phased discovery budget & per-site consecutive-fail stop
         browser_disc_cap = int(plan_meta["browser_budget"]["discovery"])
         browser_calls_used = 0
+        last_did_live_browser = False
         site_consec_fails: dict[str, int] = {}
 
         for chain in browser_tracks:
@@ -478,11 +479,18 @@ class OmniReachEngine:
                     continue
                 chain = non_browser_chain
 
-            if browser_calls_used > 0 and self.browser_jitter_range[1] > 0:
+            if last_did_live_browser and self.browser_jitter_range[1] > 0:
                 time.sleep(random.uniform(*self.browser_jitter_range))
 
             t_items, t_attempts, t_base = self._run_track_chain(chain, ctx)
-            if any(a.gear in (2, 3) and a.status != AttemptStatus.ENV_OFFLINE for a in t_attempts):
+            did_live_browser = any(
+                a.gear in (2, 3)
+                and a.elapsed_ms > 0
+                and a.status != AttemptStatus.ENV_OFFLINE
+                for a in t_attempts
+            )
+            last_did_live_browser = did_live_browser
+            if did_live_browser:
                 browser_calls_used += 1
             all_items.extend(t_items)
             all_attempts.extend(t_attempts)

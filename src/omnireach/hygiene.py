@@ -33,8 +33,8 @@ TRACKING_PARAMS = {
 }
 
 FALSE_200_PATTERNS = [
-    (re.compile(r"请先登录|扫码登录|登录后查看|login\s*required|sign\s*in\s*to\s*continue", re.I), AttemptStatus.AUTH_REQUIRED),
-    (re.compile(r"whoa\s+there,\s+pardner|blocked\s+by\s+network\s+security|verify\s+you\s+are\s+human|安全验证|滑块验证|访问过于频繁", re.I), AttemptStatus.FALSE_200_BLOCK),
+    (re.compile(r"请先登录|扫码登录|扫描二维码登录|登录后查看|登录知乎|login\s*required|sign\s*in\s*to\s*continue", re.I), AttemptStatus.AUTH_REQUIRED),
+    (re.compile(r"whoa\s+there,\s+pardner|blocked\s+by\s+network\s+security|verify\s+you\s+are\s+human|prove\s+your\s+humanity|证明你的人性|安全验证|滑块验证|访问过于频繁", re.I), AttemptStatus.FALSE_200_BLOCK),
     (re.compile(r"rate\s*limit\s*exceeded|too\s*many\s*requests|请求过于频繁|超出频率限制", re.I), AttemptStatus.RATE_LIMITED),
     (re.compile(r"quota\s*exhausted|insufficient_balance|当日免费额度用尽|余额不足", re.I), AttemptStatus.QUOTA_HALTED),
 ]
@@ -92,9 +92,13 @@ def clean_text(raw: Any, max_len: int = 600) -> str:
         return ""
     s = str(raw)
     s = STEALTH_UNICODE_RE.sub("", s)
-    s = PROMPT_INJECTION_BLOCK_RE.sub(" ", s)
-    s = PROMPT_INJECTION_TAIL_RE.sub("", s)
-    s = re.sub(r"<[^>]+>", " ", s)
+    if "<" in s or "[" in s:
+        s = PROMPT_INJECTION_BLOCK_RE.sub(" ", s)
+    s_low = s.lower()
+    if any(k in s_low for k in ("回答提示", "ignore", "disregard", "system override", "系统指令", "忽略以上")):
+        s = PROMPT_INJECTION_TAIL_RE.sub("", s)
+    if "<" in s:
+        s = re.sub(r"<[^>]+>", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     return s[:max_len]
 

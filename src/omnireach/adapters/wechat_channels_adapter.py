@@ -21,7 +21,7 @@ def check_wx_downloader_status() -> tuple[bool, str]:
             check=False,
         )
         out = ((proc.stdout or "") + " " + (proc.stderr or "")).strip()
-        logged_in = proc.returncode == 0 and any(k in out.lower() for k in ("logged in", "已登录", "valid", "有效"))
+        logged_in = proc.returncode == 0 and any(k in out.lower() for k in ("logged in", "已登录", "已保存", "valid", "有效"))
         return logged_in, out[:180]
     except Exception as exc:
         return False, str(exc)

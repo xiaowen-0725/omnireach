@@ -9,8 +9,21 @@ Follows all ego-browser rules:
 from __future__ import annotations
 
 import json
+import re
 import subprocess
+from typing import Any
 from urllib.parse import quote
+
+
+def _extract_leading_metric(raw: Any) -> str | None:
+    """Extract numeric token (e.g. '330', '1.2万', '4.5K') from localized aria-labels like '330 喜欢次数。喜欢'."""
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    m = re.search(r"(\d[\d,]*(?:\.\d+)?\s*(?:[万亿kKmM])?)", s)
+    return m.group(1).strip() if m else None
 
 from omnireach.adapters.common import build_evidence_item, extract_json_payload
 from omnireach.hygiene import decode_douyin_id_timestamp, inspect_raw_for_false_200, unwrap_aggregator_item
@@ -40,20 +53,37 @@ def _build_target_url_and_extractor(route: CompiledRoute) -> tuple[str, str]:
         js_fn = """
         ({ limit }) => {
           const bodySample = (document.body?.innerText || "").slice(0, 1600);
-          const cards = [...document.querySelectorAll('article[data-testid="tweet"]')].slice(0, limit);
-          const items = cards.map((el) => {
-            const text = el.querySelector('[data-testid="tweetText"]')?.innerText?.trim() || "";
+          const cards = [...document.querySelectorAll('article[data-testid="tweet"]')];
+          const items = [];
+          for (const el of cards) {
             const timeEl = el.querySelector("time");
-            const linkEl = timeEl?.closest("a") || el.querySelector('a[href*="/status/"]');
-            const authorEl = el.querySelector('[data-testid="User-Name"]');
-            return {
-              title: text.slice(0, 140),
+            if (!timeEl) continue; // skip promoted Ads lacking timestamp
+            const linkEl = timeEl.closest("a") || el.querySelector('a[href*="/status/"]');
+            const tweetText = el.querySelector('[data-testid="tweetText"]')?.innerText?.trim() || "";
+            const cardText = el.querySelector('[data-testid="card.wrapper"]')?.innerText?.trim() || "";
+            const text = tweetText || cardText;
+            const userLines = (el.querySelector('[data-testid="User-Name"]')?.innerText || "").split("\\n").map(s => s.trim()).filter(Boolean);
+            const authorName = userLines[0] || "";
+            const handleLine = userLines.find(s => s.startsWith("@")) || "";
+            const likeRaw = el.querySelector('[data-testid="like"], [data-testid="unlike"]')?.getAttribute("aria-label") || el.querySelector('[data-testid="like"]')?.innerText || null;
+            const replyRaw = el.querySelector('[data-testid="reply"]')?.getAttribute("aria-label") || el.querySelector('[data-testid="reply"]')?.innerText || null;
+            const rtRaw = el.querySelector('[data-testid="retweet"], [data-testid="unretweet"]')?.getAttribute("aria-label") || el.querySelector('[data-testid="retweet"]')?.innerText || null;
+            const viewsRaw = el.querySelector('a[href*="/analytics"]')?.getAttribute("aria-label") || el.querySelector('a[href*="/analytics"]')?.innerText || null;
+            if (!linkEl?.href && !text) continue;
+            items.push({
+              title: (text || authorName).slice(0, 140),
               excerpt: text,
               url: linkEl ? linkEl.href : "",
-              author: authorEl ? authorEl.innerText.split("\\n")[0] : "",
-              published_at: timeEl ? timeEl.getAttribute("datetime") : null,
-            };
-          }).filter((x) => x.url || x.title);
+              author: authorName,
+              handle: handleLine.replace(/^@/, ""),
+              published_at: timeEl.getAttribute("datetime"),
+              likes: likeRaw,
+              comments: replyRaw,
+              shares: rtRaw,
+              views: viewsRaw,
+            });
+            if (items.length >= limit) break;
+          }
           return { bodySample, items };
         }
         """
@@ -110,15 +140,19 @@ def _build_target_url_and_extractor(route: CompiledRoute) -> tuple[str, str]:
         js_fn = """
         ({ limit }) => {
           const bodySample = (document.body?.innerText || "").slice(0, 1600);
-          const rows = [...document.querySelectorAll(".cc-cd-cb-l a, .jc-c a[href^='http'], table tr")].slice(0, limit * 2);
+          const anchors = [...document.querySelectorAll(".medium-txt a[href^='http'], .cc-cd-cb-l a[href^='http'], .jc-c a[href^='http']")];
           const items = [];
-          for (const el of rows) {
-            const a = el.tagName === "A" ? el : el.querySelector("a[href]");
-            if (!a || !a.href || a.href.includes("tophub.today/n/")) continue;
+          const seen = new Set();
+          for (const a of anchors) {
+            const href = a.href || "";
+            if (!href || href.includes("tophub.today") || href.includes("tophubdata.com") || href.includes("apps.apple.com") || href.includes("idaily.today") || href.includes("remai.today")) continue;
             const title = (a.textContent || "").trim();
-            if (title.length < 4) continue;
-            const board = el.closest(".cc-cd")?.querySelector(".cc-cd-lb")?.textContent?.trim() || "今日热榜";
-            items.push({ title, excerpt: board, url: a.href, author: board });
+            if (title.length < 4 || seen.has(href)) continue;
+            seen.add(href);
+            const card = a.closest(".child-item, .cc-cd, tr, li") || a.parentElement;
+            const metaText = (card?.querySelector(".small-txt, .cc-cd-lb")?.textContent || "").trim();
+            const sourceName = metaText.split(/[·•|\\s]+/)[0] || "今日热榜";
+            items.push({ title, excerpt: metaText || sourceName, url: href, author: sourceName });
             if (items.length >= limit) break;
           }
           return { bodySample, items };
@@ -181,12 +215,16 @@ def run_ego_browser(route: CompiledRoute, ctx: ExecutionContext) -> AdapterRespo
     round1_js = f"""
 const task = await createTaskSpace({json.dumps(space_name)});
 const page = task.page("p1");
-await page.goto({json.dumps(target_url)});
+try {{
+  await page.goto({json.dumps(target_url)}, {{ timeout: 10000 }});
+}} catch (e) {{
+  if (!String(e).includes("Timeout")) throw e;
+}}
 try {{
   await page.waitForFunction(
-    () => (document.body?.innerText || "").trim().length > 140 || document.querySelectorAll("article, section.note-item, ul.news-list > li, a[href*='/video/']").length > 0,
+    () => (document.body?.innerText || "").trim().length > 140 || document.querySelectorAll("article, section.note-item, .medium-txt a, ul.news-list > li, a[href*='/video/']").length > 0,
     undefined,
-    {{ timeout: 4000 }}
+    {{ timeout: 4500 }}
   );
 }} catch (_e) {{}}
 const currentUrl = await page.url();
@@ -223,6 +261,9 @@ console.log("__OMNIREACH_JSON__" + JSON.stringify(data));
     raw_rows = payload.get("items") if isinstance(payload.get("items"), list) else []
 
     if not raw_rows:
+        body_low = body_sample.lower()
+        if any(err5xx in body_low for err5xx in ("502 bad gateway", "503 service", "504 gateway", "522 connection timed out")):
+            return AdapterResponse(raw_text=body_sample, error_status=AttemptStatus.TIMEOUT, error_detail=f"Upstream browser HTTP 5xx: {body_sample[:80]}")
         if any(p in cur_url.lower() for p in ("/login", "i/flow/login", "passport", "signin")):
             return AdapterResponse(raw_text=body_sample, error_status=AttemptStatus.AUTH_REQUIRED, error_detail=f"Redirected to login URL: {cur_url}")
         gate_st, gate_msg = inspect_raw_for_false_200(body_sample)
@@ -259,8 +300,14 @@ console.log("__OMNIREACH_JSON__" + JSON.stringify(data));
             title=r_title,
             excerpt=str(r.get("excerpt") or ""),
             author_name=str(r.get("author") or "") or None,
+            author_handle=str(r.get("handle") or "") or None,
             published_at=pub_ts,
-            raw_metrics={"likes": r.get("likes")},
+            raw_metrics={
+                "likes": _extract_leading_metric(r.get("likes")),
+                "comments": _extract_leading_metric(r.get("comments")),
+                "shares": _extract_leading_metric(r.get("shares")),
+                "views": _extract_leading_metric(r.get("views")),
+            },
             evidence_grade=EvidenceGrade.RANKING_ENTRY if route.platform == "tophub" else EvidenceGrade.PLATFORM_META,
         )
         if route.platform == "tophub":
@@ -276,4 +323,5 @@ console.log("__OMNIREACH_JSON__" + JSON.stringify(data));
             )
             unwrap_aggregator_item("tophub", ev, original_url=r_url, source_name=src_name)
         items.append(ev)
-    return AdapterResponse(raw_text=body_sample or raw, items=items, explicitly_empty=(len(raw_rows) == 0))
+    is_explicit_empty = (len(raw_rows) == 0) or (route.platform == "tophub" and len(raw_rows) > 0 and len(items) == 0)
+    return AdapterResponse(raw_text=body_sample or raw, items=items, explicitly_empty=is_explicit_empty)

@@ -55,9 +55,9 @@ def _fetch_github_actor_repos(actor: str, limit: int = 25) -> tuple[list[Evidenc
     return items, "stars"
 
 
-def _fetch_x_actor_posts(actor: str, limit: int = 30) -> tuple[list[EvidenceItem], str]:
+def _fetch_x_actor_posts(actor: str, limit: int = 15) -> tuple[list[EvidenceItem], str]:
     handle = actor.lstrip("@")
-    code, _raw, parsed = run_cli_json(["twitter", "user-posts", handle, "-n", str(limit), "--json"], timeout=18.0)
+    code, _raw, parsed = run_cli_json(["twitter", "user-posts", handle, "-n", str(min(15, limit)), "--json"], timeout=25.0)
     if code != 0 or not isinstance(parsed, dict) or not isinstance(parsed.get("data"), list):
         return [], "likes"
     items: list[EvidenceItem] = []
@@ -176,7 +176,22 @@ class WatchlistEngine:
                 )
                 continue
 
-            items, metric_name = fetcher(actor, 30)
+            try:
+                items, metric_name = fetcher(actor, 30)
+            except Exception as exc:
+                results.append(
+                    {
+                        "watch_id": t["watch_id"],
+                        "platform": plat,
+                        "actor_id": actor,
+                        "display_label": t["display_label"],
+                        "status": "fetch_error",
+                        "error": str(exc)[:200],
+                        "scanned_items": 0,
+                        "events": [],
+                    }
+                )
+                continue
             vals = [
                 float(it.metrics.get(metric_name))
                 for it in items

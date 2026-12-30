@@ -135,8 +135,9 @@ class EvidenceFusionEngine:
     def _merge_provenance(self, items: list[EvidenceItem]) -> list[EvidenceItem]:
         by_origin: dict[str, EvidenceItem] = {}
         ordered: list[EvidenceItem] = []
-        # Bounded recent same-platform index with precomputed n-gram sets for O(1) amortized dedup
-        recent_by_plat: dict[str, list[tuple[EvidenceItem, set[str]]]] = {}
+        # Dual prefix/suffix signature buckets guarantee O(N) dedup even on thousands of near-equal-length URLs
+        prefix_buckets: dict[tuple[str, str], list[tuple[EvidenceItem, set[str]]]] = {}
+        suffix_buckets: dict[tuple[str, str], list[tuple[EvidenceItem, set[str]]]] = {}
 
         for it in items:
             if not it.origin_id:
@@ -148,37 +149,51 @@ class EvidenceFusionEngine:
 
             target: EvidenceItem | None = by_origin.get(it.origin_id) if it.origin_id else None
             it_ngrams: set[str] | None = None
-            if target is None and it.title:
-                it_ngrams = _char_ngrams(it.title)
-                it_len = len(it_ngrams)
-                has_native_id = bool(it.origin_id and not it.origin_id.startswith("url:"))
-                if it_len > 0:
-                    for existing, ex_ngrams in recent_by_plat.get(it.platform, ())[-150:]:
-                        if existing.actor_id and it.actor_id and existing.actor_id != it.actor_id:
-                            continue
-                        ex_has_native = bool(existing.origin_id and not existing.origin_id.startswith("url:"))
-                        if has_native_id and ex_has_native and existing.origin_id != it.origin_id:
-                            continue
-                        ex_len = len(ex_ngrams)
-                        if ex_len == 0:
-                            continue
-                        # Exact upper-bound length filter: Jaccard(A,B) <= min(|A|,|B|) / max(|A|,|B|)
-                        lo, hi = (it_len, ex_len) if it_len <= ex_len else (ex_len, it_len)
-                        if lo < 0.88 * hi:
-                            continue
-                        inter = len(it_ngrams & ex_ngrams)
-                        if inter / float(it_len + ex_len - inter) >= 0.88:
-                            target = existing
-                            break
+            norm_title = re.sub(r"[\s\W_]+", "", it.title.lower()) if it.title else ""
+            p_key = (it.platform, norm_title[:6]) if len(norm_title) >= 4 else None
+            s_key = (it.platform, norm_title[-6:]) if len(norm_title) >= 4 else None
+
+            if target is None and p_key and s_key:
+                candidates: list[tuple[EvidenceItem, set[str]]] = []
+                seen_ids: set[int] = set()
+                for bucket in (prefix_buckets.get(p_key, ())[-20:], suffix_buckets.get(s_key, ())[-20:]):
+                    for pair in bucket:
+                        pid_obj = id(pair[0])
+                        if pid_obj not in seen_ids:
+                            seen_ids.add(pid_obj)
+                            candidates.append(pair)
+                if candidates:
+                    it_ngrams = _char_ngrams(it.title)
+                    it_len = len(it_ngrams)
+                    has_native_id = bool(it.origin_id and not it.origin_id.startswith("url:"))
+                    if it_len > 0:
+                        for existing, ex_ngrams in candidates:
+                            if existing.actor_id and it.actor_id and existing.actor_id != it.actor_id:
+                                continue
+                            ex_has_native = bool(existing.origin_id and not existing.origin_id.startswith("url:"))
+                            if has_native_id and ex_has_native and existing.origin_id != it.origin_id:
+                                continue
+                            ex_len = len(ex_ngrams)
+                            if ex_len == 0:
+                                continue
+                            lo, hi = (it_len, ex_len) if it_len <= ex_len else (ex_len, it_len)
+                            if lo < 0.88 * hi:
+                                continue
+                            inter = len(it_ngrams & ex_ngrams)
+                            if inter / float(it_len + ex_len - inter) >= 0.88:
+                                target = existing
+                                break
 
             if target is None:
                 if it.origin_id:
                     by_origin[it.origin_id] = it
                 ordered.append(it)
-                if it.title:
+                if p_key and s_key:
                     if it_ngrams is None:
                         it_ngrams = _char_ngrams(it.title)
-                    recent_by_plat.setdefault(it.platform, []).append((it, it_ngrams))
+                    entry = (it, it_ngrams)
+                    prefix_buckets.setdefault(p_key, []).append(entry)
+                    suffix_buckets.setdefault(s_key, []).append(entry)
             else:
                 self._enrich_into(target, it)
         return ordered
