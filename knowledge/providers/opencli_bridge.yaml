@@ -10,6 +10,12 @@ platforms:
   - x
   - xiaohongshu
   - wechat_mp
+  - douyin
+  - youtube
+  - reddit
+  - zhihu
+  - weibo
+  - xiaoyuzhou
 capabilities:
   - search_content
   - fetch_detail

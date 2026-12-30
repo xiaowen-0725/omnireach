@@ -11,6 +11,12 @@ tracks:
     primary: true
     method: KEYWORD_SEARCH
     chain:
+      - provider_id: opencli_bridge
+        endpoint_id: douyin_search
+        dialect: douyin_short
+        gear: 2
+        tier: 0
+        verified: true
       - provider_id: ego_browser
         endpoint_id: douyin_dom_search
         dialect: douyin_short

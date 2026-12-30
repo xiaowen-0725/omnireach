@@ -70,6 +70,9 @@ DOMAIN_TO_PLATFORM = {
     "youtu.be": "youtube",
     "v2ex.com": "v2ex",
     "juejin.cn": "juejin",
+    "xiaoyuzhoufm.com": "xiaoyuzhou",
+    "tophub.today": "tophub",
+    "channels.weixin.qq.com": "wechat_channels",
 }
 
 
@@ -168,6 +171,18 @@ def extract_origin_id(platform: str, canonical_url: str, native_id: str | None =
             return f"github:{m.group(1).lower()}"
         if m := re.search(r"news\.ycombinator\.com/item\?id=(\d+)", canonical_url):
             return f"hn:{m.group(1)}"
+        if m := re.search(r"(?:youtube\.com/watch\?.*v=|youtu\.be/)([0-9A-Za-z_-]{11})", canonical_url):
+            return f"youtube:{m.group(1)}"
+        if m := re.search(r"v2ex\.com/t/(\d+)", canonical_url):
+            return f"v2ex:{m.group(1)}"
+        if m := re.search(r"zhihu\.com/question/\d+/answer/(\d+)", canonical_url):
+            return f"zhihu:answer:{m.group(1)}"
+        if m := re.search(r"zhihu\.com/question/(\d+)", canonical_url):
+            return f"zhihu:q:{m.group(1)}"
+        if m := re.search(r"reddit\.com/r/[^/]+/comments/([0-9a-zA-Z]+)", canonical_url):
+            return f"reddit:{m.group(1)}"
+        if m := re.search(r"xiaoyuzhoufm\.com/episode/([0-9a-fA-F]+)", canonical_url):
+            return f"xiaoyuzhou:{m.group(1)}"
         return f"url:{canonical_url}"
     if native_id:
         return f"{platform}:{native_id}"
@@ -333,6 +348,52 @@ def classify_comment(text: str, likes: Any = None, author: str | None = None) ->
     return CommentSample(text=cleaned, likes=cnt, author=author, is_question=is_q, pain_tags=tags)
 
 
+def decode_douyin_id_timestamp(id_or_url: str | int | None, now: datetime | None = None) -> str | None:
+    """Decode Unix creation timestamp from Douyin's 64-bit snowflake aweme_id (`aweme_id >> 32`)."""
+    if id_or_url is None:
+        return None
+    s = str(id_or_url).strip()
+    m = re.search(r"(?:/video/|modal_id=|^)(\d{18,20})(?:\b|$|\?)", s)
+    raw_id = m.group(1) if m else (s if re.fullmatch(r"\d{18,20}", s) else None)
+    if not raw_id:
+        return None
+    try:
+        unix_ts = int(raw_id) >> 32
+    except ValueError:
+        return None
+    ref = now or datetime.now(timezone.utc)
+    # Valid Douyin launch era (2016-09-01) through now + 1 day
+    if 1472688000 <= unix_ts <= int(ref.timestamp()) + 86400:
+        return datetime.fromtimestamp(unix_ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return None
+
+
+def extract_wechat_channels_refs(text: str) -> list[dict[str, str]]:
+    """Extract embedded WeChat Channels (视频号) references/export IDs from WeChat MP article text or HTML."""
+    if not text:
+        return []
+    refs: list[dict[str, str]] = []
+    seen: set[str] = set()
+    # Match exportId / finder_feed_id / channels.weixin.qq.com URLs
+    for m in re.finditer(r"(https?://channels\.weixin\.qq\.com/[^\s\"'<>]+)", text):
+        u = m.group(1)
+        if u not in seen:
+            seen.add(u)
+            refs.append({"kind": "channels_url", "value": u})
+    for m in re.finditer(r"(?:exportId|feedId|finder_feed_id|data-feed-id)[\"'\s:=]+([A-Za-z0-9_-]{16,})", text):
+        fid = m.group(1)
+        if fid not in seen:
+            seen.add(fid)
+            refs.append({"kind": "finder_export_id", "value": fid})
+    for m in re.finditer(r"(?:视频号[：:\s]+)([\u4e00-\u9fffA-Za-z0-9_-]{2,24})", text):
+        name = m.group(1).strip()
+        key = f"name:{name}"
+        if key not in seen:
+            seen.add(key)
+            refs.append({"kind": "channels_author", "value": name})
+    return refs
+
+
 def unwrap_aggregator_item(
     provider_id: str,
     item: EvidenceItem,
@@ -355,6 +416,16 @@ def unwrap_aggregator_item(
             true_platform = "douyin"
         elif "b站" in sn or "哔哩" in sn:
             true_platform = "bilibili"
+        elif "微博" in sn:
+            true_platform = "weibo"
+        elif "v2ex" in sn:
+            true_platform = "v2ex"
+        elif "youtube" in sn:
+            true_platform = "youtube"
+        elif "reddit" in sn:
+            true_platform = "reddit"
+        elif "视频号" in sn:
+            true_platform = "wechat_channels"
     if canon_orig:
         item.canonical_url = canon_orig
         item.fetch_url = fetch_orig

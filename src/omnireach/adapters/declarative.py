@@ -360,7 +360,7 @@ def run_declarative_provider(route: CompiledRoute, ctx: ExecutionContext) -> Ada
         )
         return _parse_generic_rest_results(route, code, text, ra, list_key="items")
 
-    # 5. Broker Gateway (`monid` / `glasser`)
+    # 5. Broker Gateway (`monid` / `glasser`): two-step quote preflight -> ceiling guard -> idempotent execute
     if protocol == "broker_gateway":
         env_key = (prov.get("requires_env") or [""])[0]
         key = os.environ.get(str(env_key), "")
@@ -374,6 +374,20 @@ def run_declarative_provider(route: CompiledRoute, ctx: ExecutionContext) -> Ada
             "query": route.compiled_query,
             "params": route.params,
         }
+        # Optional preflight quote check when endpoint supports quote verification
+        if route.params.get("require_quote", True):
+            q_code, q_text, _qh, _qra = ctx.http.post_json(f"{base_url}/quote", payload, headers=headers, timeout=8.0)
+            if q_code == 200:
+                q_obj = extract_json_payload(q_text)
+                if isinstance(q_obj, dict) and isinstance(q_obj.get("estimated_cost_usd"), (int, float)):
+                    q_cost = float(q_obj["estimated_cost_usd"])
+                    if ctx.intent.max_cost_usd > 0 and q_cost > ctx.intent.max_cost_usd:
+                        return AdapterResponse(
+                            raw_text=q_text,
+                            http_status=200,
+                            error_status=AttemptStatus.QUOTA_HALTED,
+                            error_detail=f"Broker quote ${q_cost:.4f} exceeds max_cost_usd=${ctx.intent.max_cost_usd:.4f}",
+                        )
         code, text, _h, ra = ctx.http.post_json(f"{base_url}/execute", payload, headers=headers, timeout=20.0)
         return _parse_generic_rest_results(route, code, text, ra, list_key="data")
 

@@ -163,6 +163,7 @@ class DialectCompiler:
                             params["operation"] = intent.operation
                             lane = "metered" if tier in (2, 3) and gear == 4 else ("browser" if gear in (2, 3) else "fast")
                             route_id = f"{plat_id}:{track_id}:{facet.id}:{term}:{pid}:{endpoint_id}"
+                            effective_role = str(plat_cfg.get("default_role") or facet.role)
                             routes.append(
                                 CompiledRoute(
                                     route_id=route_id,
@@ -176,7 +177,7 @@ class DialectCompiler:
                                     tier=tier,
                                     method=track_method,
                                     facet_id=facet.id,
-                                    evidence_role=facet.role,
+                                    evidence_role=effective_role,
                                     term_used=term,
                                     compiled_query=compiled_q,
                                     params=params,
@@ -325,10 +326,29 @@ class DialectCompiler:
             report["published_within"] = "post_filter"
             return f"site:mp.weixin.qq.com {term}", params, report
 
+        if dialect == "exa_site_reddit":
+            report["published_within"] = "post_filter"
+            return f"site:reddit.com {term}", params, report
+
+        if dialect == "exa_site_zhihu":
+            report["published_within"] = "post_filter"
+            return f"site:zhihu.com {term}", params, report
+
+        if dialect == "exa_site_xiaoyuzhou":
+            report["published_within"] = "post_filter"
+            return f"site:xiaoyuzhoufm.com {term}", params, report
+
         # 6. Tavily structured domain params (never raw `site:` when include_domains exists)
         if dialect == "tavily_api":
             if platform != "web_global":
-                dom_map = {"x": ["x.com"], "wechat_mp": ["mp.weixin.qq.com"], "xiaohongshu": ["xiaohongshu.com"], "zhihu": ["zhihu.com"]}
+                dom_map = {
+                    "x": ["x.com"],
+                    "wechat_mp": ["mp.weixin.qq.com"],
+                    "xiaohongshu": ["xiaohongshu.com"],
+                    "zhihu": ["zhihu.com"],
+                    "reddit": ["reddit.com"],
+                    "youtube": ["youtube.com"],
+                }
                 if platform in dom_map:
                     params["include_domains"] = dom_map[platform]
             if constraints.published_within in ("24h", "1d"):
@@ -350,11 +370,33 @@ class DialectCompiler:
                 report["published_within"] = "native"
             return term, params, report
 
-        # 8. YouTube weekly high-view web filter (`sp=CAMSAggD`)
+        # 8. YouTube yt-dlp / web search filter (`sp=` encodes upload_date + sort_by=view_count)
         if dialect == "youtube_ytdlp_weekly":
-            params["sp"] = "CAMSAggD"
-            report["published_within"] = "approximate"
+            if constraints.published_within in ("24h", "1d"):
+                params["sp"] = "CAMSBAgCEAE%3D"  # today, sorted by view count
+            elif constraints.published_within == "30d":
+                params["sp"] = "CAMSBAgEEAE%3D"  # this month, sorted by view count
+            else:
+                params["sp"] = "CAMSAggD"  # this week, sorted by view count
+            report["published_within"] = "native"
             report["sort"] = "native"
+            return term, params, report
+
+        # 9. Reddit / V2EX / Tophub / DailyHot / WeChat Channels / Podcasts
+        if dialect == "reddit_search":
+            params["time"] = "day" if constraints.published_within in ("24h", "1d") else ("month" if constraints.published_within == "30d" else "week")
+            params["sort"] = "new" if constraints.sort == "latest" else "top"
+            report["published_within"] = "native"
+            report["sort"] = "native"
+            return term, params, report
+
+        if dialect in ("v2ex_public", "tophub_board", "dailyhot_board"):
+            params["filter_keyword"] = term
+            report["published_within"] = "post_filter"
+            return term, params, report
+
+        if dialect in ("zhihu_short", "weibo_short", "xiaoyuzhou_material", "wechat_channels_search"):
+            report["published_within"] = "post_filter"
             return term, params, report
 
         # 9. Chinese short-query social platforms (Xiaohongshu, Douyin, Bilibili, Sogou WeChat)

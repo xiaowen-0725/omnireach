@@ -13,8 +13,8 @@ import subprocess
 from urllib.parse import quote
 
 from omnireach.adapters.common import build_evidence_item, extract_json_payload
-from omnireach.hygiene import inspect_raw_for_false_200
-from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem
+from omnireach.hygiene import decode_douyin_id_timestamp, inspect_raw_for_false_200, unwrap_aggregator_item
+from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem, Observation
 from omnireach.runtime import AdapterResponse, ExecutionContext
 
 
@@ -100,6 +100,27 @@ def _build_target_url_and_extractor(route: CompiledRoute) -> tuple[str, str]:
               author: lines.find((l) => l.startsWith("@"))?.slice(1) || null,
             };
           }).filter((x) => x.url && x.title);
+          return { bodySample, items };
+        }
+        """
+        return url, js_fn
+
+    if route.platform == "tophub":
+        url = "https://tophub.today/hot"
+        js_fn = """
+        ({ limit }) => {
+          const bodySample = (document.body?.innerText || "").slice(0, 1600);
+          const rows = [...document.querySelectorAll(".cc-cd-cb-l a, .jc-c a[href^='http'], table tr")].slice(0, limit * 2);
+          const items = [];
+          for (const el of rows) {
+            const a = el.tagName === "A" ? el : el.querySelector("a[href]");
+            if (!a || !a.href || a.href.includes("tophub.today/n/")) continue;
+            const title = (a.textContent || "").trim();
+            if (title.length < 4) continue;
+            const board = el.closest(".cc-cd")?.querySelector(".cc-cd-lb")?.textContent?.trim() || "今日热榜";
+            items.push({ title, excerpt: board, url: a.href, author: board });
+            if (items.length >= limit) break;
+          }
           return { bodySample, items };
         }
         """
@@ -219,19 +240,40 @@ console.log("__OMNIREACH_JSON__" + JSON.stringify(data));
             )
 
     items: list[EvidenceItem] = []
-    for r in raw_rows:
+    op = str(route.params.get("operation") or "search_content")
+    q_tokens = [t.lower() for t in (route.compiled_query or "").split() if len(t) >= 2]
+    for rank_idx, r in enumerate(raw_rows, start=1):
         if not isinstance(r, dict):
             continue
-        items.append(
-            build_evidence_item(
-                platform=route.platform,
-                url=str(r.get("url") or ""),
-                title=str(r.get("title") or ""),
-                excerpt=str(r.get("excerpt") or ""),
-                author_name=str(r.get("author") or "") or None,
-                published_at=r.get("published_at"),
-                raw_metrics={"likes": r.get("likes")},
-                evidence_grade=EvidenceGrade.PLATFORM_META,
-            )
+        r_url = str(r.get("url") or "")
+        r_title = str(r.get("title") or "")
+        if route.platform == "tophub" and op != "hot_rankings" and q_tokens:
+            if not any(tok in f"{r_title} {r.get('excerpt', '')}".lower() for tok in q_tokens):
+                continue
+        pub_ts = r.get("published_at")
+        if route.platform == "douyin" and not pub_ts:
+            pub_ts = decode_douyin_id_timestamp(r_url, now=ctx.now)
+        ev = build_evidence_item(
+            platform=route.platform,
+            url=r_url,
+            title=r_title,
+            excerpt=str(r.get("excerpt") or ""),
+            author_name=str(r.get("author") or "") or None,
+            published_at=pub_ts,
+            raw_metrics={"likes": r.get("likes")},
+            evidence_grade=EvidenceGrade.RANKING_ENTRY if route.platform == "tophub" else EvidenceGrade.PLATFORM_META,
         )
+        if route.platform == "tophub":
+            src_name = str(r.get("author") or "今日热榜")
+            ev.observations.append(
+                Observation(
+                    source_provider="ego_browser:tophub",
+                    kind="ranking",
+                    label=f"{src_name} #{rank_idx}",
+                    rank=rank_idx,
+                    url=r_url,
+                )
+            )
+            unwrap_aggregator_item("tophub", ev, original_url=r_url, source_name=src_name)
+        items.append(ev)
     return AdapterResponse(raw_text=body_sample or raw, items=items, explicitly_empty=(len(raw_rows) == 0))

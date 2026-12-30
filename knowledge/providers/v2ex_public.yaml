@@ -1,0 +1,11 @@
+provider_id: v2ex_public
+display_name: "V2EX Official Zero-Key Public JSON API"
+tier: 0
+gear: 1
+protocol: rest_json
+base_url: "https://www.v2ex.com/api"
+platforms:
+  - v2ex
+capabilities:
+  - hot_rankings
+  - search_content

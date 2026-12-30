@@ -353,6 +353,38 @@ class EvidenceFusionEngine:
                         age_bucket=compute_age_bucket(it.published_at, now=now),
                     )
 
+            elif plat == "youtube":
+                max_views = max((it.metrics.get("views") or 0 for it in p_items), default=0)
+                summaries[plat] = {
+                    "metric_kind": "view_sub_ratio_or_views",
+                    "matched_videos": len(p_items),
+                    "distinct_channels": len(distinct_actors),
+                    "max_views": max_views,
+                }
+                for it in p_items:
+                    age_b = compute_age_bucket(it.published_at, now=now)
+                    views = it.metrics.get("views")
+                    subs = it.author.get("followers")
+                    if views is not None and subs is not None and subs > 0:
+                        ratio = round(views / float(subs), 2)
+                        flags = ["low_follower_denominator"] if subs < 100 else []
+                        b_qual = "high" if subs >= 1000 else ("medium" if subs >= 100 else "low")
+                        it.calibrated_signal = CalibratedSignal(
+                            metric_kind="view_sub_ratio",
+                            value=ratio,
+                            baseline_median=float(subs),
+                            baseline_quality=b_qual,
+                            age_bucket=age_b,
+                            risk_flags=flags,
+                        )
+                    else:
+                        it.calibrated_signal = CalibratedSignal(
+                            metric_kind="view_sub_ratio",
+                            value=None,
+                            baseline_quality="unavailable",
+                            age_bucket=age_b,
+                        )
+
             else:
                 summaries[plat] = {
                     "matched_items": len(p_items),

@@ -1,0 +1,26 @@
+platform: xiaoyuzhou
+display_name: "小宇宙播客 (Xiaoyuzhou · 纯素材轨)"
+preferred_language: zh
+default_method: KEYWORD_SEARCH
+default_role: material
+required_fields:
+  - title
+  - url
+tracks:
+  - id: podcast_material
+    kind: semantic_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: exa_mcp
+        endpoint_id: web_search_xiaoyuzhou
+        dialect: exa_site_xiaoyuzhou
+        gear: 1
+        tier: 1
+        verified: true
+      - provider_id: opencli_bridge
+        endpoint_id: xiaoyuzhou_search
+        dialect: xiaoyuzhou_material
+        gear: 2
+        tier: 0
+        verified: true

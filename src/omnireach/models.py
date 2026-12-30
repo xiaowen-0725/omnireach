@@ -93,6 +93,7 @@ class QueryIR:
     no_browser: bool = False
     wake_browser: bool = False
     rotate_words: int = 5
+    expand_round2: bool = False
     token_budget: int = 6000
     intent_version: int = 1
 
@@ -148,6 +149,7 @@ class QueryIR:
             no_browser=bool(data.get("no_browser", False)),
             wake_browser=bool(data.get("wake_browser", False)),
             rotate_words=int(data.get("rotate_words", 5)),
+            expand_round2=bool(data.get("expand_round2", False)),
             token_budget=int(data.get("token_budget", 6000)),
             intent_version=int(data.get("intent_version", 1)),
         )

@@ -1,0 +1,31 @@
+platform: wechat_channels
+display_name: "微信视频号 (WeChat Channels)"
+preferred_language: zh
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: channels_search_and_cards
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: redfox
+        endpoint_id: shipinhao_search
+        dialect: wechat_channels_search
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: dataxapi
+        endpoint_id: channels_search
+        dialect: wechat_channels_search
+        gear: 4
+        tier: 2
+        verified: false
+      - provider_id: wx_downloader
+        endpoint_id: embedded_cards_bridge
+        dialect: wechat_channels_search
+        gear: 1
+        tier: 0
+        verified: true

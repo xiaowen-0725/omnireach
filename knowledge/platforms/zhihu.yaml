@@ -1,0 +1,43 @@
+platform: zhihu
+display_name: "知乎 (Zhihu)"
+preferred_language: zh
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: semantic_zhihu
+    kind: semantic_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: exa_mcp
+        endpoint_id: web_search_zhihu
+        dialect: exa_site_zhihu
+        gear: 1
+        tier: 1
+        verified: true
+      - provider_id: tavily
+        endpoint_id: search_zhihu
+        dialect: tavily_api
+        gear: 4
+        tier: 2
+        verified: false
+
+  - id: native_zhihu
+    kind: native_index
+    primary: false
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: opencli_bridge
+        endpoint_id: zhihu_search
+        dialect: zhihu_short
+        gear: 2
+        tier: 0
+        verified: true
+      - provider_id: redfox
+        endpoint_id: zhihu_search
+        dialect: zhihu_short
+        gear: 4
+        tier: 3
+        verified: false

@@ -25,6 +25,10 @@ def render_markdown_envelope(env: dict[str, Any], explain: bool = False) -> str:
     lines.append(
         f"- **综合结论状态**: **`{ass.get('conclusion_status')}`** ｜ **必查渠道完成率**: `{ass.get('required_coverage_completed')}/{ass.get('required_coverage_required')} ({ass.get('required_coverage_ratio', 0)*100:.0f}%)`"
     )
+    if req.get("round2_expansion_terms"):
+        lines.append(f"- **二轮联想扩词**: `{', '.join(req['round2_expansion_terms'])}`")
+    if req.get("resumed_from"):
+        lines.append(f"- **断点续跑来源**: `{req['resumed_from']}` (补跑平台: `{','.join(req.get('resumed_platforms') or [])}`)")
     lines.append(
         f"- **多维评判向量**: 需求强度 `{ass.get('demand_strength')}` · 供给密度 `{ass.get('supply_density')}` · 独立原始出处 `{ass.get('independent_origins')}` · 独立发声主体 `{ass.get('independent_actors')}`"
     )
@@ -114,6 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
     s_search.add_argument("--min-stars", type=int, default=None)
     s_search.add_argument("--limit", type=int, default=15)
     s_search.add_argument("--rotate", type=int, default=5, help="Deterministic daily task-word rotation count")
+    s_search.add_argument("--expand", action="store_true", help="Enable bounded 2nd-round expansion from autocomplete & Round-1 comments (max 2 terms)")
     s_search.add_argument("--no-browser", action="store_true", help="Skip Gear-2/3 browser channels")
     s_search.add_argument("--wake-browser", action="store_true", help="Auto-wake Chrome Profile if OpenCLI bridge is offline")
     s_search.add_argument("--commercial", action="store_true", help="Enforce commercial-use license filter (skips non-commercial sources like AIHOT)")
@@ -131,6 +136,7 @@ def build_parser() -> argparse.ArgumentParser:
     s_run.add_argument("--max-cost-usd", type=float, default=None)
     s_run.add_argument("--max-cost-cny", type=float, default=None)
     s_run.add_argument("--no-browser", action="store_true")
+    s_run.add_argument("--expand", action="store_true", help="Enable bounded 2nd-round expansion")
     s_run.add_argument("--commercial", action="store_true")
     s_run.add_argument("--explain", action="store_true")
     s_run.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="json")
@@ -162,6 +168,45 @@ def build_parser() -> argparse.ArgumentParser:
     s_fill.add_argument("--wake-browser", action="store_true")
     s_fill.add_argument("--explain", action="store_true")
     s_fill.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
+    # 7. resume: checkpoint resume for partial/interrupted runs
+    s_res = sub.add_parser("resume", help="Resume an interrupted/partial run without re-running completed platforms")
+    s_res.add_argument("run_id", help="Run ID to resume")
+    s_res.add_argument("--allow-paid", action="store_true")
+    s_res.add_argument("--max-cost-usd", type=float, default=0.0)
+    s_res.add_argument("--max-cost-cny", type=float, default=0.0)
+    s_res.add_argument("--wake-browser", action="store_true")
+    s_res.add_argument("--explain", action="store_true")
+    s_res.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
+    # 8. suggest: zero-key multi-platform autocomplete & Google Trends discovery
+    s_sug = sub.add_parser("suggest", help="Harvest zero-key autocomplete pain queries & Google Trends")
+    s_sug.add_argument("query", help="Seed keyword (Chinese or English)")
+    s_sug.add_argument("--sources", default="bilibili,youtube,google,baidu", help="Comma-separated: bilibili,youtube,google,baidu,trends")
+    s_sug.add_argument("--geo", default="US", help="Geo region for Google Trends RSS (e.g. US, TW, JP)")
+    s_sug.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
+    # 9. watch: incremental creator/account watchlist monitoring (NEW_ITEM + SIGNAL_CROSSED)
+    s_watch = sub.add_parser("watch", help="Incremental watchlist monitoring for benchmark creators & repos")
+    w_sub = s_watch.add_subparsers(dest="watch_action", required=True)
+    w_add = w_sub.add_parser("add", help="Add or update a watched creator/account")
+    w_add.add_argument("--platform", required=True, help="Platform ID: x, github, youtube, xiaohongshu, douyin")
+    w_add.add_argument("--actor", required=True, help="Handle / owner / channel ID")
+    w_add.add_argument("--label", default=None, help="Human-friendly display label")
+    w_add.add_argument("--threshold", type=float, default=3.0, help="Outlier breakout ratio threshold (default: 3.0)")
+    w_add.add_argument("--lookback-days", type=int, default=14, help="Days to re-evaluate old posts for SIGNAL_CROSSED")
+    w_add.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
+    w_ls = w_sub.add_parser("list", help="List monitored watchlist targets")
+    w_ls.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
+    w_rm = w_sub.add_parser("remove", help="Remove a watchlist target by watch_id")
+    w_rm.add_argument("watch_id")
+    w_rm.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
+    w_chk = w_sub.add_parser("check", help="Run incremental check across watchlist targets")
+    w_chk.add_argument("--id", dest="watch_id", default=None, help="Optional single watch_id to check")
+    w_chk.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
 
     return p
 
@@ -280,6 +325,106 @@ def main(argv: list[str] | None = None) -> int:
         _output(final_env.to_dict(), args.format, explain=args.explain)
         return 0
 
+    if args.cmd == "resume":
+        res_env = engine.resume_run(
+            run_id=args.run_id,
+            allow_paid=bool(args.allow_paid),
+            max_cost_usd=float(args.max_cost_usd) if args.allow_paid else 0.0,
+            max_cost_cny=float(args.max_cost_cny) if args.allow_paid else 0.0,
+            wake_browser=bool(args.wake_browser),
+        )
+        if not res_env:
+            print(f"Run ID '{args.run_id}' not found in {state.db_path}", file=sys.stderr)
+            return 2
+        _output(res_env.to_dict(), args.format, explain=args.explain)
+        return 0
+
+    if args.cmd == "suggest":
+        from omnireach.trends import collect_suggestions
+
+        srcs = [x.strip() for x in args.sources.split(",") if x.strip()]
+        res = collect_suggestions(args.query, engine.http, sources=srcs, geo=args.geo)
+        if args.format == "json":
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+        elif args.format == "yaml":
+            print(dumps_yaml(res))
+        else:
+            print(f"# OmniReach 多平台下拉联想与趋势扩词 (`{args.query}`)")
+            print(f"- **探测渠道**: `{','.join(res['sources_requested'])}` ｜ **去重候选词数**: `{len(res['ranked_suggestions'])}`")
+            for idx, item in enumerate(res["ranked_suggestions"][:20], start=1):
+                print(
+                    f"{idx}. **{item['term']}** (`{item['intent']}`) — 来源: `{','.join(item['sources'])}` (最优位次 #{item['best_rank']})"
+                )
+            if res["google_trends"]:
+                print(f"\n## Google Trends 实时热榜 (`{args.geo.upper()}`)")
+                for idx, tr in enumerate(res["google_trends"][:10], start=1):
+                    traf = f" ({tr['approx_traffic']})" if tr.get("approx_traffic") else ""
+                    print(f"{idx}. {tr['term']}{traf}")
+        return 0
+
+    if args.cmd == "watch":
+        from omnireach.watchlist import WatchlistEngine
+
+        we = WatchlistEngine(state=state, http=engine.http)
+        if args.watch_action == "add":
+            rec = state.add_watch_target(
+                platform=args.platform,
+                actor_id=args.actor,
+                display_label=args.label,
+                threshold_ratio=args.threshold,
+                lookback_days=args.lookback_days,
+            )
+            if args.format == "json":
+                print(json.dumps(rec, ensure_ascii=False, indent=2))
+            elif args.format == "yaml":
+                print(dumps_yaml(rec))
+            else:
+                print(f"✅ 已加入盯盘监控: `{rec['watch_id']}` ({rec['platform']}:{rec['actor_id']}, 爆发阈值 `{rec['threshold_ratio']}x`, 回溯 `{rec['lookback_days']}d`)")
+            return 0
+        if args.watch_action == "list":
+            rows = state.list_watch_targets()
+            if args.format == "json":
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+            elif args.format == "yaml":
+                print(dumps_yaml(rows))
+            else:
+                print(f"# OmniReach Watchlist 盯盘名单 ({len(rows)} 个主体)")
+                for r in rows:
+                    print(f"- `{r['watch_id']}` **`{r['platform']}:{r['actor_id']}`** ({r['display_label']}) ｜ 爆发阈值 `{r['threshold_ratio']}x` ｜ 回溯 `{r['lookback_days']}d`")
+            return 0
+        if args.watch_action == "remove":
+            ok = state.remove_watch_target(args.watch_id)
+            out = {"watch_id": args.watch_id, "removed": ok}
+            if args.format == "json":
+                print(json.dumps(out, ensure_ascii=False, indent=2))
+            elif args.format == "yaml":
+                print(dumps_yaml(out))
+            else:
+                print(f"{'✅ 已移除' if ok else '⚠️ 未找到'} `{args.watch_id}`")
+            return 0 if ok else 2
+        if args.watch_action == "check":
+            rep = we.check_targets(watch_id=args.watch_id)
+            if args.format == "json":
+                print(json.dumps(rep, ensure_ascii=False, indent=2))
+            elif args.format == "yaml":
+                print(dumps_yaml(rep))
+            else:
+                print(f"# OmniReach Watchlist 增量巡检报告 (`{rep['checked_at']}`)")
+                print(f"- **巡检主体**: `{rep['targets_checked']}` ｜ **触发告警事件数**: `{rep['total_events']}`")
+                for res_item in rep["results"]:
+                    med = res_item.get("baseline_median")
+                    print(
+                        f"\n## `{res_item['platform']}:{res_item['actor_id']}` ({res_item.get('display_label', '')}) — 扫描 `{res_item.get('scanned_items', 0)}` 条, 中位数基线 `{med}` ({res_item.get('metric_name')})"
+                    )
+                    for ev in res_item.get("events") or []:
+                        badges = " ".join(
+                            "🔥旧帖翻红[SIGNAL_CROSSED]" if et == "SIGNAL_CROSSED" else ("🆕新发[NEW_ITEM]" if et == "NEW_ITEM" else "📈攀升[UPDATED_ITEM]")
+                            for et in ev["event_types"]
+                        )
+                        ratio_s = f" ({ev['ratio']}x)" if ev.get("ratio") is not None else ""
+                        print(f"- {badges} **{ev['title']}** ｜ `{ev['metric_name']}={ev['metric_value']}{ratio_s}` ｜ {ev['url']}")
+            return 0
+
     if args.cmd == "hot":
         plats = [x.strip() for x in args.platforms.split(",") if x.strip()]
         intent = QueryIR(
@@ -317,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
                 intent.max_cost_cny = float(args.max_cost_cny)
         if args.no_browser:
             intent.no_browser = True
+        if args.expand:
+            intent.expand_round2 = True
         if args.commercial:
             intent.commercial = True
         env = engine.execute_intent(intent)
@@ -341,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
         depth=args.depth,
         rotate_words=args.rotate,
+        expand_round2=args.expand,
         no_browser=args.no_browser,
         wake_browser=args.wake_browser,
         commercial=args.commercial,

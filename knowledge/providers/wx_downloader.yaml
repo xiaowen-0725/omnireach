@@ -1,0 +1,12 @@
+provider_id: wx_downloader
+display_name: "WeChat Channels Embedded Card Bridge + wx-downloader"
+tier: 0
+gear: 1
+protocol: local_cli
+requires_bin:
+  - wx-downloader
+platforms:
+  - wechat_channels
+capabilities:
+  - search_content
+  - fetch_detail

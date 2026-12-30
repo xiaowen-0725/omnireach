@@ -75,7 +75,7 @@ class HttpTransport:
             age = time.time() - float(cached["cached_at"])
             if age < int(cached.get("s_maxage") or 0):
                 body_bytes = Path(cached["cache_file"]).read_bytes()
-                return 200, body_bytes.decode("utf-8", errors="replace"), {"x-cache": "hit-smaxage"}, None
+                return 200, self._decode_bytes(body_bytes), {"x-cache": "hit-smaxage"}, None
             if cached.get("etag"):
                 req_headers["If-None-Match"] = str(cached["etag"])
             elif cached.get("last_modified"):
@@ -93,13 +93,13 @@ class HttpTransport:
                     s_max = self._parse_s_maxage(resp_hdrs.get("cache-control", ""))
                     if etag or last_mod or s_max > 0:
                         self.state.save_etag_entry(url, etag, last_mod, s_max, raw_bytes)
-                return code, raw_bytes.decode("utf-8", errors="replace"), resp_hdrs, None
+                return code, self._decode_bytes(raw_bytes, resp_hdrs.get("content-type", "")), resp_hdrs, None
         except urllib.error.HTTPError as e:
             try:
                 resp_hdrs = {k.lower(): v for k, v in (e.headers.items() if e.headers else [])}
                 if e.code == 304 and cached:
                     body_bytes = Path(cached["cache_file"]).read_bytes()
-                    return 200, body_bytes.decode("utf-8", errors="replace"), {"x-cache": "304-revalidated"}, None
+                    return 200, self._decode_bytes(body_bytes), {"x-cache": "304-revalidated"}, None
                 err_body = b""
                 try:
                     err_body = self._decompress(e.read(), resp_hdrs.get("content-encoding", ""))
@@ -145,6 +145,26 @@ class HttpTransport:
                 return e.code, err_body.decode("utf-8", errors="replace"), resp_hdrs, ra
             finally:
                 e.close()
+
+    @staticmethod
+    def _decode_bytes(raw: bytes, content_type: str = "") -> str:
+        ct = content_type.lower()
+        if "charset=" in ct:
+            charset = ct.split("charset=", 1)[1].split(";", 1)[0].strip().strip("\"'")
+            if charset in ("gbk", "gb2312", "gb18030"):
+                try:
+                    return raw.decode("gb18030", errors="replace")
+                except Exception:
+                    pass
+            elif charset:
+                try:
+                    return raw.decode(charset, errors="replace")
+                except Exception:
+                    pass
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return raw.decode("gb18030", errors="replace")
 
     @staticmethod
     def _decompress(data: bytes, encoding: str) -> bytes:
@@ -436,6 +456,65 @@ class OmniReachEngine:
                 site_consec_fails[plat] = site_consec_fails.get(plat, 0) + 1
 
         # Pull cached baselines from state.sqlite for all seen actors
+        round2_terms: list[str] = []
+        if intent.expand_round2 and intent.operation == "search_content":
+            from omnireach.trends import discover_round2_terms
+
+            already_used = {r.term_used.lower() for r in compiled_routes if r.term_used}
+            round2_terms = discover_round2_terms(
+                seed_query=intent.raw_query,
+                round1_items=all_items,
+                http=self.http,
+                exclude_terms=already_used,
+                max_terms=2,
+            )
+            if round2_terms:
+                from omnireach.models import EvidenceRole, QueryFacet
+
+                r2_intent = QueryIR(
+                    raw_query=intent.raw_query,
+                    objective=intent.objective,
+                    profile=intent.profile,
+                    operation=intent.operation,
+                    facets=[
+                        QueryFacet(
+                            id="round2_expanded_demand",
+                            role=EvidenceRole.DEMAND,
+                            terms_zh=round2_terms,
+                            terms_en=round2_terms,
+                        )
+                    ],
+                    constraints=intent.constraints,
+                    platforms=list(intent.platforms),
+                    required_platforms=list(intent.required_platforms),
+                    depth="standard",
+                    commercial=intent.commercial,
+                    allow_paid=intent.allow_paid,
+                    max_cost_usd=intent.max_cost_usd,
+                    max_cost_cny=intent.max_cost_cny,
+                    no_browser=intent.no_browser,
+                    wake_browser=False,
+                    expand_round2=False,
+                    token_budget=intent.token_budget,
+                )
+                r2_routes = self.compiler.compile_plan(r2_intent, now=now)
+                r2_tracks: dict[str, list[CompiledRoute]] = {}
+                for rr in r2_routes:
+                    if rr.lane == "fast":
+                        r2_tracks.setdefault(rr.track_id, []).append(rr)
+                if r2_tracks:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(r2_tracks))) as pool:
+                        fmap = {pool.submit(self._run_track_chain, ch, ctx): ch for ch in r2_tracks.values()}
+                        done2, _ = concurrent.futures.wait(fmap.keys(), timeout=12.0)
+                        for fut in done2:
+                            try:
+                                it2, att2, b2 = fut.result()
+                                all_items.extend(it2)
+                                all_attempts.extend(att2)
+                                discovered_baselines.update(b2)
+                            except Exception:
+                                pass
+
         for it in all_items:
             actor_raw = it.author.get("handle") or it.author.get("id") or it.author.get("name")
             aid = it.actor_id or (f"{it.platform}:{str(actor_raw).strip().lower()}" if actor_raw else "")
@@ -476,6 +555,7 @@ class OmniReachEngine:
                 "opencli_bridge": "online" if bridge_ok else f"offline ({bridge_msg})",
                 "lexicon_matched_concepts": plan_meta["lexicon_matched_concepts"],
                 "semantic_expansion_complete": plan_meta["semantic_expansion_complete"],
+                "round2_expansion_terms": round2_terms,
             },
             coverage_ledger=coverage_ledger,
             assessment=assessment,
@@ -487,6 +567,116 @@ class OmniReachEngine:
         )
         self.state.save_run(rid, intent.profile, asdict(intent), envelope.to_dict())
         return envelope
+
+    def resume_run(
+        self,
+        run_id: str,
+        allow_paid: bool = False,
+        max_cost_usd: float = 0.0,
+        max_cost_cny: float = 0.0,
+        wake_browser: bool = False,
+        now: datetime | None = None,
+    ) -> EvidenceEnvelope | None:
+        """Resume an interrupted or partial run without re-executing platforms that already succeeded."""
+        from omnireach.models import CommentSample, Observation
+
+        saved = self.state.load_run(run_id)
+        if not saved:
+            return None
+        orig_env = saved["envelope"]
+        orig_ledger_raw = orig_env.get("coverage_ledger") or {}
+        pending_plats = [
+            p
+            for p, entry in orig_ledger_raw.items()
+            if entry.get("status") not in ("online_hit", "online_zero", "degraded_hit")
+        ]
+        if not pending_plats:
+            # Everything already completed; reconstruct envelope cleanly
+            return self._rehydrate_envelope(orig_env)
+
+        resume_intent = QueryIR.from_dict(saved["intent"])
+        resume_intent.platforms = pending_plats
+        resume_intent.expand_round2 = False
+        resume_intent.allow_paid = bool(allow_paid)
+        resume_intent.max_cost_usd = float(max_cost_usd) if allow_paid else 0.0
+        resume_intent.max_cost_cny = float(max_cost_cny) if allow_paid else 0.0
+        resume_intent.wake_browser = bool(wake_browser)
+
+        sup_env = self.execute_intent(resume_intent, now=now)
+
+        merged_ledger: dict[str, PlatformCoverageEntry] = {
+            pk: PlatformCoverageEntry(**pv) for pk, pv in orig_ledger_raw.items()
+        }
+        for pk, pv in sup_env.coverage_ledger.items():
+            if pv.status in ("online_hit", "online_zero", "degraded_hit") or pk not in merged_ledger:
+                merged_ledger[pk] = pv
+
+        combined_items: list[EvidenceItem] = []
+        for raw_it in orig_env.get("items") or []:
+            it_copy = dict(raw_it)
+            it_copy.pop("calibrated_signal", None)
+            it_copy["observations"] = [Observation(**o) for o in (it_copy.get("observations") or []) if isinstance(o, dict)]
+            it_copy["top_comments"] = [CommentSample(**c) for c in (it_copy.get("top_comments") or []) if isinstance(c, dict)]
+            combined_items.append(EvidenceItem(**it_copy))
+        combined_items.extend(sup_env.items)
+
+        full_intent = QueryIR.from_dict(saved["intent"])
+        profile_cfg = self.kb.profiles.get(full_intent.profile) or {}
+        min_ratio = float(profile_cfg.get("min_required_coverage_ratio", 0.8))
+        fused, assess, hstats = self.fusion.fuse_and_assess(
+            combined_items, merged_ledger, full_intent, min_required_coverage_ratio=min_ratio, now=now
+        )
+        remaining_gaps = [
+            g
+            for g in sup_env.gaps
+            if merged_ledger.get(g.platform)
+            and merged_ledger[g.platform].status not in ("online_hit", "online_zero", "degraded_hit")
+        ]
+        req_meta = dict(sup_env.request)
+        req_meta["resumed_from"] = run_id
+        req_meta["resumed_platforms"] = pending_plats
+        final_env = EvidenceEnvelope(
+            schema_version="3.0",
+            run_id=sup_env.run_id,
+            request=req_meta,
+            coverage_ledger=merged_ledger,
+            assessment=assess,
+            items=fused,
+            gaps=remaining_gaps,
+            attempts=sup_env.attempts,
+            dormant_slots=sup_env.dormant_slots,
+            hygiene_stats=hstats,
+        )
+        self.state.save_run(final_env.run_id, full_intent.profile, saved["intent"], final_env.to_dict())
+        return final_env
+
+    @staticmethod
+    def _rehydrate_envelope(raw: dict[str, Any]) -> EvidenceEnvelope:
+        from omnireach.models import AssessmentVector, CalibratedSignal, CommentSample, Observation
+
+        ledger = {k: PlatformCoverageEntry(**v) for k, v in (raw.get("coverage_ledger") or {}).items()}
+        items: list[EvidenceItem] = []
+        for it in raw.get("items") or []:
+            c = dict(it)
+            cs = c.pop("calibrated_signal", None)
+            c["observations"] = [Observation(**o) for o in (c.get("observations") or []) if isinstance(o, dict)]
+            c["top_comments"] = [CommentSample(**cm) for cm in (c.get("top_comments") or []) if isinstance(cm, dict)]
+            obj = EvidenceItem(**c)
+            if isinstance(cs, dict):
+                obj.calibrated_signal = CalibratedSignal(**cs)
+            items.append(obj)
+        return EvidenceEnvelope(
+            schema_version=str(raw.get("schema_version") or "3.0"),
+            run_id=str(raw.get("run_id") or ""),
+            request=dict(raw.get("request") or {}),
+            coverage_ledger=ledger,
+            assessment=AssessmentVector(**(raw.get("assessment") or {})),
+            items=items,
+            gaps=[GapItem(**g) for g in (raw.get("gaps") or []) if isinstance(g, dict)],
+            attempts=[AttemptRecord(**a) for a in (raw.get("attempts") or []) if isinstance(a, dict)],
+            dormant_slots=list(raw.get("dormant_slots") or []),
+            hygiene_stats=dict(raw.get("hygiene_stats") or {}),
+        )
 
     def _run_track_chain(
         self, chain: list[CompiledRoute], ctx: ExecutionContext

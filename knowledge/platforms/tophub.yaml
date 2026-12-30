@@ -1,0 +1,32 @@
+platform: tophub
+display_name: "今日热榜 (Tophub 多站聚合热榜)"
+preferred_language: zh
+default_method: RANKING_SCAN
+is_aggregator: true
+required_fields:
+  - title
+  - url
+tracks:
+  - id: tophub_boards
+    kind: ranking_board
+    primary: true
+    method: RANKING_SCAN
+    chain:
+      - provider_id: tophub_api
+        endpoint_id: hot_nodes
+        dialect: tophub_board
+        gear: 4
+        tier: 2
+        verified: false
+      - provider_id: dailyhot
+        endpoint_id: all_boards
+        dialect: dailyhot_board
+        gear: 1
+        tier: 0
+        verified: false
+      - provider_id: ego_browser
+        endpoint_id: tophub_dom_hot
+        dialect: tophub_board
+        gear: 3
+        tier: 0
+        verified: true

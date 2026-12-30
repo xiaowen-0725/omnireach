@@ -145,6 +145,19 @@ class StateStore:
                     updated_at REAL NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS watch_targets (
+                    watch_id TEXT PRIMARY KEY,
+                    platform TEXT NOT NULL,
+                    actor_id TEXT NOT NULL,
+                    display_label TEXT NOT NULL,
+                    threshold_ratio REAL NOT NULL DEFAULT 3.0,
+                    lookback_days INTEGER NOT NULL DEFAULT 14,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    created_at REAL NOT NULL,
+                    last_checked_at REAL,
+                    UNIQUE(platform, actor_id)
+                );
+
                 CREATE TABLE IF NOT EXISTS watch_observations (
                     entity_key TEXT NOT NULL,
                     item_id TEXT NOT NULL,
@@ -516,6 +529,62 @@ class StateStore:
                 """,
                 (ekey, platform, actor_id, metric_name, median_value, sample_size, _utc_now_ts()),
             )
+
+    def add_watch_target(
+        self,
+        platform: str,
+        actor_id: str,
+        display_label: str | None = None,
+        threshold_ratio: float = 3.0,
+        lookback_days: int = 14,
+    ) -> dict[str, Any]:
+        plat = platform.strip().lower()
+        actor = actor_id.strip().lstrip("@")
+        label = (display_label or actor).strip()
+        wid = f"w_{plat}_{hashlib.sha1(f'{plat}:{actor.lower()}'.encode('utf-8')).hexdigest()[:10]}"
+        now = _utc_now_ts()
+        with self._tx(immediate=True) as conn:
+            conn.execute(
+                """
+                INSERT INTO watch_targets
+                    (watch_id, platform, actor_id, display_label, threshold_ratio, lookback_days, enabled, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+                ON CONFLICT(platform, actor_id) DO UPDATE SET
+                    display_label=excluded.display_label,
+                    threshold_ratio=excluded.threshold_ratio,
+                    lookback_days=excluded.lookback_days,
+                    enabled=1
+                """,
+                (wid, plat, actor, label, float(threshold_ratio), int(lookback_days), now),
+            )
+            row = conn.execute(
+                "SELECT * FROM watch_targets WHERE platform = ? AND actor_id = ?", (plat, actor)
+            ).fetchone()
+        return dict(row) if row else {"watch_id": wid, "platform": plat, "actor_id": actor}
+
+    def list_watch_targets(self, watch_id: str | None = None) -> list[dict[str, Any]]:
+        conn = self._connect()
+        try:
+            if watch_id:
+                rows = conn.execute(
+                    "SELECT * FROM watch_targets WHERE watch_id = ? AND enabled = 1", (watch_id,)
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM watch_targets WHERE enabled = 1 ORDER BY platform, actor_id"
+                ).fetchall()
+        finally:
+            conn.close()
+        return [dict(r) for r in rows]
+
+    def remove_watch_target(self, watch_id: str) -> bool:
+        with self._tx(immediate=True) as conn:
+            cur = conn.execute("DELETE FROM watch_targets WHERE watch_id = ?", (watch_id,))
+            return cur.rowcount > 0
+
+    def touch_watch_checked(self, watch_id: str) -> None:
+        with self._tx(immediate=True) as conn:
+            conn.execute("UPDATE watch_targets SET last_checked_at = ? WHERE watch_id = ?", (_utc_now_ts(), watch_id))
 
     def evaluate_and_commit_watch_item(
         self,

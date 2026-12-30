@@ -23,10 +23,13 @@ cost_model:
   unit: per_call
   unit_price: 0.05
 mcp_endpoints:
-  wechat_mp: "https://mcp.redfox.hk/wechat/mcp"
+  wechat_mp: "https://mcp.redfox.hk/gongzhonghao/mcp"
+  wechat_channels: "https://mcp.redfox.hk/shipinhao/mcp"
   xiaohongshu: "https://mcp.redfox.hk/xiaohongshu/mcp"
   douyin: "https://mcp.redfox.hk/douyin/mcp"
   bilibili: "https://mcp.redfox.hk/bilibili/mcp"
+  zhihu: "https://mcp.redfox.hk/zhihu/mcp"
+  weibo: "https://mcp.redfox.hk/weibo/mcp"
 auth_header:
   name: "REDFOX_API_KEY"
   env: "REDFOX_API_KEY"

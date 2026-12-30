@@ -1,0 +1,61 @@
+platform: reddit
+display_name: "Reddit"
+preferred_language: en
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: semantic_reddit
+    kind: semantic_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: exa_mcp
+        endpoint_id: web_search_reddit
+        dialect: exa_site_reddit
+        gear: 1
+        tier: 1
+        verified: true
+      - provider_id: tavily
+        endpoint_id: search_reddit
+        dialect: tavily_api
+        gear: 4
+        tier: 2
+        verified: false
+
+  - id: native_reddit
+    kind: native_index
+    primary: false
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: opencli_bridge
+        endpoint_id: reddit_search
+        dialect: reddit_search
+        gear: 2
+        tier: 0
+        verified: true
+      - provider_id: monid
+        endpoint_id: reddit_search
+        dialect: reddit_search
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: glasser
+        endpoint_id: reddit_search
+        dialect: reddit_search
+        gear: 4
+        tier: 3
+        verified: false
+
+  - id: reddit_frontpage
+    kind: ranking_board
+    primary: false
+    method: RANKING_SCAN
+    chain:
+      - provider_id: opencli_bridge
+        endpoint_id: reddit_hot
+        dialect: reddit_search
+        gear: 2
+        tier: 0
+        verified: true

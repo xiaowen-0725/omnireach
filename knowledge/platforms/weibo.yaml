@@ -1,0 +1,49 @@
+platform: weibo
+display_name: "微博 (Weibo)"
+preferred_language: zh
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: native_weibo
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: opencli_bridge
+        endpoint_id: weibo_search
+        dialect: weibo_short
+        gear: 2
+        tier: 0
+        verified: true
+      - provider_id: redfox
+        endpoint_id: weibo_search
+        dialect: weibo_short
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: dataxapi
+        endpoint_id: weibo_search
+        dialect: weibo_short
+        gear: 4
+        tier: 2
+        verified: false
+
+  - id: weibo_hot_board
+    kind: ranking_board
+    primary: false
+    method: RANKING_SCAN
+    chain:
+      - provider_id: dailyhot
+        endpoint_id: weibo_hot
+        dialect: dailyhot_board
+        gear: 1
+        tier: 0
+        verified: true
+      - provider_id: opencli_bridge
+        endpoint_id: weibo_hot
+        dialect: weibo_short
+        gear: 2
+        tier: 0
+        verified: true

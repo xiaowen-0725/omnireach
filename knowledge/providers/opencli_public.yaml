@@ -9,5 +9,7 @@ requires_opencli_bridge: false
 platforms:
   - github
   - hn
+  - reddit
+  - v2ex
 capabilities:
   - hot_rankings

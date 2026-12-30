@@ -749,6 +749,567 @@ class OmniReachGoldenBenchmarkTests(unittest.TestCase):
         self.assertIn("2.0.3", msg)
         self.assertEqual(captured_headers.get("X-opencli"), "1")
 
+    # =========================================================================
+    # Category F: Phase 2 Omni-Channel, Trends, Watchlist, Broker & Resume (34-52)
+    # =========================================================================
+
+    def test_34_douyin_snowflake_id_timestamp_decoding(self) -> None:
+        from omnireach.hygiene import decode_douyin_id_timestamp
+
+        # Construct a real 64-bit Douyin snowflake ID for 2026-12-20T00:00:00Z
+        ts = int(datetime(2026, 12, 20, 0, 0, 0, tzinfo=timezone.utc).timestamp())
+        aweme_id = (ts << 32) | 123456789
+        decoded = decode_douyin_id_timestamp(f"https://www.douyin.com/video/{aweme_id}", now=FIXED_NOW)
+        self.assertEqual(decoded, "2026-12-20T00:00:00Z")
+        # Invalid / too-short / far-future IDs return None safely
+        self.assertIsNone(decode_douyin_id_timestamp("12345", now=FIXED_NOW))
+        self.assertIsNone(decode_douyin_id_timestamp(str((2500000000 << 32) | 1), now=FIXED_NOW))
+
+    def test_35_youtube_dialect_window_sp_parameters(self) -> None:
+        q7, p7, r7 = self.compiler.compile_endpoint_query(
+            "youtube", "youtube_ytdlp_weekly", RetrievalMethod.KEYWORD_SEARCH, "Claude Code", QueryConstraints(published_within="7d"), now=FIXED_NOW
+        )
+        self.assertEqual(q7, "Claude Code")
+        self.assertEqual(p7["sp"], "CAMSAggD")
+        self.assertEqual(r7["published_within"], "native")
+
+        _q24, p24, _ = self.compiler.compile_endpoint_query(
+            "youtube", "youtube_ytdlp_weekly", RetrievalMethod.KEYWORD_SEARCH, "Claude Code", QueryConstraints(published_within="24h"), now=FIXED_NOW
+        )
+        self.assertEqual(p24["sp"], "CAMSBAgCEAE%3D")
+
+        _q30, p30, _ = self.compiler.compile_endpoint_query(
+            "youtube", "youtube_ytdlp_weekly", RetrievalMethod.KEYWORD_SEARCH, "Claude Code", QueryConstraints(published_within="30d"), now=FIXED_NOW
+        )
+        self.assertEqual(p30["sp"], "CAMSBAgEEAE%3D")
+
+    def test_36_youtube_ytdlp_ndjson_parser_and_calibration(self) -> None:
+        from omnireach.adapters.youtube_adapter import parse_ytdlp_ndjson
+
+        ndjson = "\n".join(
+            [
+                json.dumps(
+                    {
+                        "id": "abc12345678",
+                        "title": "Claude Code MCP Tutorial",
+                        "view_count": 50000,
+                        "channel": "AI Builder",
+                        "channel_id": "UC_builder",
+                        "channel_follower_count": 5000,
+                        "upload_date": "20261227",
+                        "duration": 620,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "id": "def87654321",
+                        "title": "No Subscriber Count Video",
+                        "view_count": 12000,
+                        "channel": "AnonymousLab",
+                    }
+                ),
+            ]
+        )
+        items = parse_ytdlp_ndjson(ndjson)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0].published_at, "2026-12-27T00:00:00Z")
+        self.assertEqual(items[0].origin_id, "youtube:abc12345678")
+
+        ledger = {"youtube": PlatformCoverageEntry(platform="youtube", required=True, status="online_hit", valid_items=2)}
+        fused, _, _ = self.fusion.fuse_and_assess(items, ledger, QueryIR(raw_query="claude"), now=FIXED_NOW)
+        by_id = {x.origin_id: x for x in fused}
+        self.assertEqual(by_id["youtube:abc12345678"].calibrated_signal.value, 10.0)
+        self.assertEqual(by_id["youtube:abc12345678"].calibrated_signal.baseline_quality, "high")
+        self.assertIsNone(by_id["youtube:def87654321"].calibrated_signal.value)
+
+    def test_37_tophub_and_dailyhot_unwrap_to_origin_preserving_observation(self) -> None:
+        from omnireach.adapters.tophub_adapter import _unwrap_hot_rows
+
+        rows = [
+            {
+                "title": "为什么 Claude Code MCP 突然火了？",
+                "url": "https://www.zhihu.com/question/66889900?utm_source=tophub",
+                "sitename": "知乎热榜",
+                "extra": "1200 万热度",
+            },
+            {
+                "title": "AI周报实战经验分享",
+                "url": "https://mp.weixin.qq.com/s/tophub_wx_01",
+                "sitename": "微信热门",
+            },
+        ]
+        unwrapped = _unwrap_hot_rows(rows, "tophub_api", "今日热榜", "", "hot_rankings", 10)
+        self.assertEqual(len(unwrapped), 2)
+        self.assertEqual(unwrapped[0].platform, "zhihu")
+        self.assertEqual(unwrapped[0].origin_id, "zhihu:q:66889900")
+        self.assertEqual(unwrapped[0].observations[0].source_provider, "tophub_api")
+        self.assertEqual(unwrapped[0].observations[0].rank, 1)
+        self.assertEqual(unwrapped[1].platform, "wechat_mp")
+
+    def test_38_wechat_channels_embedded_card_extraction(self) -> None:
+        from omnireach.hygiene import extract_wechat_channels_refs
+
+        sample = (
+            '推荐观看视频号：数字生命卡兹克 的实测视频 '
+            'data-feed-id="export_AbCdEfGh1234567890" '
+            'https://channels.weixin.qq.com/feed/xyz987654'
+        )
+        refs = extract_wechat_channels_refs(sample)
+        kinds = {r["kind"] for r in refs}
+        self.assertEqual(kinds, {"channels_url", "finder_export_id", "channels_author"})
+
+    def test_39_redfox_shipinhao_split_mcp_endpoint_routing(self) -> None:
+        from omnireach.adapters.declarative import run_declarative_provider
+
+        captured: dict[str, object] = {}
+
+        class _MockHttp:
+            def post_json(self, url: str, payload: dict, headers: dict | None = None, timeout: float = 20.0):
+                captured["url"] = url
+                captured["headers"] = headers or {}
+                captured["payload"] = payload
+                return 200, json.dumps({"items": [{"id": "sph_1", "title": "视频号AI教程", "url": "https://channels.weixin.qq.com/feed/1"}]}), {}, None
+
+        route = CompiledRoute(
+            route_id="r_rf_sph",
+            platform="wechat_channels",
+            provider_id="redfox",
+            endpoint_id="shipinhao_search",
+            track_id="t1",
+            track_kind="native_index",
+            gear=4,
+            lane="metered",
+            tier=3,
+            method=RetrievalMethod.KEYWORD_SEARCH,
+            facet_id="f1",
+            evidence_role=EvidenceRole.DISCOVERY,
+            term_used="AI周报",
+            compiled_query="AI周报",
+        )
+        with patch.dict(os.environ, {"REDFOX_API_KEY": "rf_secret_123"}):
+            ctx = ExecutionContext(run_id="r1", intent=QueryIR(raw_query="AI周报"), kb=self.kb, state=self.state, http=_MockHttp())  # type: ignore[arg-type]
+            resp = run_declarative_provider(route, ctx)
+        self.assertEqual(captured["url"], "https://mcp.redfox.hk/shipinhao/mcp")
+        self.assertEqual(captured["headers"], {"REDFOX_API_KEY": "rf_secret_123"})
+        self.assertEqual(len(resp.items), 1)
+
+    def test_40_xiaoyuzhou_default_role_material_excluded_from_demand(self) -> None:
+        intent = QueryIR(raw_query="AI Agent", platforms=["xiaoyuzhou"], required_platforms=["xiaoyuzhou"], depth="quick")
+        intent, _ = self.planner.prepare_intent(intent)
+        routes = self.compiler.compile_plan(intent, now=FIXED_NOW)
+        self.assertTrue(len(routes) >= 1)
+        self.assertEqual(routes[0].evidence_role, EvidenceRole.MATERIAL)
+
+    def test_41_v2ex_public_json_hot_and_keyword_filter(self) -> None:
+        from omnireach.adapters.social_extra_adapter import run_v2ex_public
+
+        fake_topics = [
+            {
+                "id": 1099001,
+                "title": "大家用 Claude Code 配 MCP 吗？",
+                "content": "最近把 MCP 接入了日常开发流",
+                "url": "https://www.v2ex.com/t/1099001",
+                "replies": 88,
+                "created": int(datetime(2026, 12, 28, 8, 0, 0, tzinfo=timezone.utc).timestamp()),
+                "member": {"username": "v2dev"},
+                "node": {"title": "程序员"},
+            },
+            {
+                "id": 1099002,
+                "title": "周末去哪里露营比较好",
+                "content": "想找个安静的地方",
+                "url": "https://www.v2ex.com/t/1099002",
+                "replies": 15,
+                "created": int(datetime(2026, 12, 28, 9, 0, 0, tzinfo=timezone.utc).timestamp()),
+                "member": {"username": "camper"},
+                "node": {"title": "生活"},
+            },
+        ]
+
+        class _MockHttp:
+            def get(self, url: str, **kwargs: object):
+                return 200, json.dumps(fake_topics), {}, None
+
+        route = CompiledRoute(
+            route_id="r_v2",
+            platform="v2ex",
+            provider_id="v2ex_public",
+            endpoint_id="topics_hot_latest",
+            track_id="t_v2",
+            track_kind="ranking_board",
+            gear=1,
+            lane="fast",
+            tier=0,
+            method=RetrievalMethod.RANKING_SCAN,
+            facet_id="f1",
+            evidence_role=EvidenceRole.DISCOVERY,
+            term_used="Claude Code",
+            compiled_query="Claude Code",
+            params={"filter_keyword": "Claude Code", "operation": "search_content"},
+        )
+        ctx = ExecutionContext(run_id="r1", intent=QueryIR(raw_query="Claude Code"), kb=self.kb, state=self.state, http=_MockHttp())  # type: ignore[arg-type]
+        resp = run_v2ex_public(route, ctx)
+        self.assertEqual(len(resp.items), 1)
+        self.assertEqual(resp.items[0].origin_id, "v2ex:1099001")
+        self.assertEqual(resp.items[0].metrics["comments"], 88)
+        self.assertEqual(resp.items[0].observations[0].source_provider, "v2ex_public")
+
+    def test_42_douyin_opencli_adapter_recovers_missing_create_time(self) -> None:
+        from omnireach.adapters.douyin_adapter import run_opencli_bridge_douyin
+
+        ts = int(datetime(2026, 12, 27, 12, 0, 0, tzinfo=timezone.utc).timestamp())
+        aweme_id = str((ts << 32) | 42)
+        fake_out = {"ok": True, "data": [{"aweme_id": aweme_id, "desc": "AI 自动做表教程", "author": "打工人效率", "likes": 4200}]}
+
+        route = CompiledRoute(
+            route_id="r_dy",
+            platform="douyin",
+            provider_id="opencli_bridge",
+            endpoint_id="douyin_search",
+            track_id="t_dy",
+            track_kind="native_index",
+            gear=2,
+            lane="browser",
+            tier=0,
+            method=RetrievalMethod.KEYWORD_SEARCH,
+            facet_id="f1",
+            evidence_role=EvidenceRole.DEMAND,
+            term_used="AI 做表",
+            compiled_query="AI 做表",
+        )
+        ctx = ExecutionContext(run_id="r1", intent=QueryIR(raw_query="AI 做表"), kb=self.kb, state=self.state, http=None, now=FIXED_NOW)  # type: ignore[arg-type]
+        with patch("omnireach.adapters.douyin_adapter.run_cli_json", return_value=(0, json.dumps(fake_out), fake_out)):
+            resp = run_opencli_bridge_douyin(route, ctx)
+        self.assertEqual(len(resp.items), 1)
+        self.assertEqual(resp.items[0].published_at, "2026-12-27T12:00:00Z")
+        self.assertEqual(resp.items[0].metrics["likes"], 4200)
+
+    def test_43_suggestions_parsers_bilibili_opensearch_and_google_trends_rss(self) -> None:
+        from omnireach.trends import (
+            classify_suggestion_intent,
+            parse_bilibili_suggest_json,
+            parse_google_trends_rss,
+            parse_opensearch_suggest_json,
+        )
+
+        bili_raw = json.dumps({"code": 0, "result": {"tag": [{"value": "AI周报怎么写"}, {"value": "AI周报模板"}]}})
+        self.assertEqual(parse_bilibili_suggest_json(bili_raw), ["AI周报怎么写", "AI周报模板"])
+
+        yt_raw = json.dumps(["claude code", ["claude code vs codex", "claude code tutorial", "claude code free"]])
+        self.assertEqual(parse_opensearch_suggest_json(yt_raw), ["claude code vs codex", "claude code tutorial", "claude code free"])
+
+        rss_xml = """<rss xmlns:ht="https://trends.google.com/trending/rss"><channel>
+            <item><title>Claude Code</title><ht:approx_traffic>50,000+</ht:approx_traffic><pubDate>Tue, 29 Dec 2026</pubDate></item>
+        </channel></rss>"""
+        trends = parse_google_trends_rss(rss_xml)
+        self.assertEqual(len(trends), 1)
+        self.assertEqual(trends[0]["term"], "Claude Code")
+        self.assertEqual(trends[0]["approx_traffic"], "50,000+")
+
+        self.assertEqual(classify_suggestion_intent("AI周报怎么写"), "pain_question")
+        self.assertEqual(classify_suggestion_intent("claude code vs codex"), "comparison")
+        self.assertEqual(classify_suggestion_intent("AI周报模板"), "tutorial_howto")
+        self.assertEqual(classify_suggestion_intent("claude code free"), "commercial_free")
+
+    def test_44_bounded_round2_expansion_respects_max_terms_and_no_loop(self) -> None:
+        seen_queries: list[str] = []
+
+        def fake_gh(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
+            seen_queries.append(route.term_used)
+            it = build_evidence_item(
+                platform="github",
+                url=f"https://github.com/org/repo-{len(seen_queries)}",
+                title=f"org/repo-{len(seen_queries)} ({route.term_used})",
+                published_at="2026-12-28T00:00:00Z",
+                raw_metrics={"stars": 100},
+            )
+            return AdapterResponse(raw_text='[{"ok":1}]', items=[it])
+
+        engine = OmniReachEngine(
+            kb=self.kb,
+            state=self.state,
+            adapter_registry={"gh_cli": fake_gh, "opencli_public": lambda r, c: AdapterResponse(explicitly_empty=True)},
+        )
+        with patch("omnireach.trends.discover_round2_terms", return_value=["claude code vs codex", "claude code skills"]):
+            intent = QueryIR(
+                raw_query="Claude Code",
+                platforms=["github"],
+                required_platforms=["github"],
+                depth="quick",
+                expand_round2=True,
+                no_browser=True,
+            )
+            env = engine.execute_intent(intent, now=FIXED_NOW)
+
+        self.assertEqual(env.request["round2_expansion_terms"], ["claude code vs codex", "claude code skills"])
+        self.assertIn("claude code vs codex", seen_queries)
+        self.assertIn("claude code skills", seen_queries)
+        self.assertGreaterEqual(len(env.items), 3)
+
+    def test_45_broker_gateway_quote_preflight_blocks_over_budget(self) -> None:
+        from omnireach.adapters.declarative import run_declarative_provider
+
+        calls: list[str] = []
+
+        class _MockHttp:
+            def post_json(self, url: str, payload: dict, headers: dict | None = None, timeout: float = 20.0):
+                calls.append(url)
+                if url.endswith("/quote"):
+                    return 200, json.dumps({"estimated_cost_usd": 0.25}), {}, None
+                return 200, json.dumps({"data": [{"title": "should not run", "url": "https://x.com/1"}]}), {}, None
+
+        route = CompiledRoute(
+            route_id="r_monid",
+            platform="x",
+            provider_id="monid",
+            endpoint_id="x_search",
+            track_id="t1",
+            track_kind="native_index",
+            gear=4,
+            lane="metered",
+            tier=3,
+            method=RetrievalMethod.KEYWORD_SEARCH,
+            facet_id="f1",
+            evidence_role=EvidenceRole.DISCOVERY,
+            term_used="Claude",
+            compiled_query="Claude",
+            params={"idempotency_key": "idem_001"},
+        )
+        intent = QueryIR(raw_query="Claude", allow_paid=True, max_cost_usd=0.05)
+        with patch.dict(os.environ, {"MONID_API_KEY": "m_key"}):
+            ctx = ExecutionContext(run_id="r1", intent=intent, kb=self.kb, state=self.state, http=_MockHttp())  # type: ignore[arg-type]
+            resp = run_declarative_provider(route, ctx)
+        self.assertEqual(resp.error_status, AttemptStatus.QUOTA_HALTED)
+        self.assertEqual(calls, ["https://api.monid.ai/v1/quote"])  # /execute was NEVER called!
+
+    def test_46_broker_gateway_quote_pass_and_idempotency_header(self) -> None:
+        from omnireach.adapters.declarative import run_declarative_provider
+
+        captured_headers: dict[str, str] = {}
+
+        class _MockHttp:
+            def post_json(self, url: str, payload: dict, headers: dict | None = None, timeout: float = 20.0):
+                if url.endswith("/quote"):
+                    return 200, json.dumps({"estimated_cost_usd": 0.01}), {}, None
+                captured_headers.update(headers or {})
+                return 200, json.dumps({"data": [{"id": "99", "title": "Broker Hit", "url": "https://x.com/dev/status/99"}]}), {}, None
+
+        route = CompiledRoute(
+            route_id="r_glasser",
+            platform="x",
+            provider_id="glasser",
+            endpoint_id="x_search",
+            track_id="t1",
+            track_kind="native_index",
+            gear=4,
+            lane="metered",
+            tier=3,
+            method=RetrievalMethod.KEYWORD_SEARCH,
+            facet_id="f1",
+            evidence_role=EvidenceRole.DISCOVERY,
+            term_used="Claude",
+            compiled_query="Claude",
+            params={"idempotency_key": "idem_xyz_99"},
+        )
+        intent = QueryIR(raw_query="Claude", allow_paid=True, max_cost_usd=0.10)
+        with patch.dict(os.environ, {"GLASSER_API_KEY": "g_key"}):
+            ctx = ExecutionContext(run_id="r1", intent=intent, kb=self.kb, state=self.state, http=_MockHttp())  # type: ignore[arg-type]
+            resp = run_declarative_provider(route, ctx)
+        self.assertIsNone(resp.error_status)
+        self.assertEqual(len(resp.items), 1)
+        self.assertEqual(captured_headers.get("Idempotency-Key"), "idem_xyz_99")
+
+    def test_47_watchlist_crud_and_persistence(self) -> None:
+        rec = self.state.add_watch_target("x", "@karpathy", display_label="Andrej Karpathy", threshold_ratio=3.5, lookback_days=21)
+        self.assertEqual(rec["actor_id"], "karpathy")
+        self.assertEqual(rec["threshold_ratio"], 3.5)
+        targets = self.state.list_watch_targets()
+        self.assertEqual(len(targets), 1)
+        self.assertTrue(self.state.remove_watch_target(rec["watch_id"]))
+        self.assertEqual(self.state.list_watch_targets(), [])
+
+    def test_48_watchlist_check_emits_new_item_then_old_post_signal_crossed(self) -> None:
+        from omnireach.watchlist import WatchlistEngine
+
+        self.state.add_watch_target("x", "builder_x", threshold_ratio=3.0, lookback_days=14)
+        base_posts = [
+            build_evidence_item(
+                platform="x",
+                url=f"https://x.com/builder_x/status/{100 + i}",
+                title=f"Regular post #{i}",
+                native_id=str(100 + i),
+                author_handle="builder_x",
+                published_at="2026-12-26T08:00:00Z",
+                raw_metrics={"likes": 50},
+            )
+            for i in range(6)
+        ]
+
+        # Tick 1: all 6 posts hover at 50 likes (median=50) -> NEW_ITEM only, no SIGNAL_CROSSED
+        we1 = WatchlistEngine(state=self.state, fetchers={"x": lambda a, l: (base_posts, "likes")})
+        rep1 = we1.check_targets(now=FIXED_NOW)
+        self.assertEqual(rep1["targets_checked"], 1)
+        self.assertEqual(rep1["results"][0]["baseline_median"], 50.0)
+        self.assertFalse(any("SIGNAL_CROSSED" in e["event_types"] for e in rep1["results"][0]["events"]))
+
+        # Tick 2: 3-day-old post #102 suddenly surges from 50 likes -> 350 likes (7.0x >= 3.0x)!
+        surged_posts = [
+            build_evidence_item(
+                platform="x",
+                url=f"https://x.com/builder_x/status/{100 + i}",
+                title=f"Regular post #{i}",
+                native_id=str(100 + i),
+                author_handle="builder_x",
+                published_at="2026-12-26T08:00:00Z",
+                raw_metrics={"likes": 350 if i == 2 else 50},
+            )
+            for i in range(6)
+        ]
+        we2 = WatchlistEngine(state=self.state, fetchers={"x": lambda a, l: (surged_posts, "likes")})
+        rep2 = we2.check_targets(now=FIXED_NOW)
+        evts2 = rep2["results"][0]["events"]
+        self.assertEqual(len(evts2), 1)
+        self.assertEqual(evts2[0]["item_id"], "x:102")
+        self.assertIn("SIGNAL_CROSSED", evts2[0]["event_types"])
+        self.assertEqual(evts2[0]["ratio"], 7.0)
+
+    def test_49_watchlist_skips_items_outside_lookback_window(self) -> None:
+        from omnireach.watchlist import WatchlistEngine
+
+        self.state.add_watch_target("github", "old_org", threshold_ratio=2.0, lookback_days=7)
+        old_repo = build_evidence_item(
+            platform="github",
+            url="https://github.com/old_org/ancient-repo",
+            title="old_org/ancient-repo",
+            published_at="2023-01-01T00:00:00Z",
+            raw_metrics={"stars": 50000},
+        )
+        we = WatchlistEngine(state=self.state, fetchers={"github": lambda a, l: ([old_repo], "stars")})
+        rep = we.check_targets(now=FIXED_NOW)
+        self.assertEqual(rep["total_events"], 0)
+
+    def test_50_resume_run_skips_completed_platforms_and_merges_only_pending(self) -> None:
+        call_counts = {"gh_cli": 0, "hn_algolia": 0}
+
+        def gh_ok(r: CompiledRoute, c: ExecutionContext) -> AdapterResponse:
+            call_counts["gh_cli"] += 1
+            return AdapterResponse(
+                raw_text='[{"ok":1}]',
+                items=[
+                    build_evidence_item(
+                        platform="github",
+                        url="https://github.com/demo/awesome-mcp",
+                        title="demo/awesome-mcp",
+                        published_at="2026-12-28T00:00:00Z",
+                        raw_metrics={"stars": 250},
+                    )
+                ],
+            )
+
+        def hn_fail_once(r: CompiledRoute, c: ExecutionContext) -> AdapterResponse:
+            call_counts["hn_algolia"] += 1
+            return AdapterResponse(error_status=AttemptStatus.TIMEOUT, error_detail="simulated timeout")
+
+        eng1 = OmniReachEngine(kb=self.kb, state=self.state, adapter_registry={"gh_cli": gh_ok, "hn_algolia": hn_fail_once})
+        intent = QueryIR(
+            raw_query="MCP",
+            platforms=["github", "hn"],
+            required_platforms=["github", "hn"],
+            depth="quick",
+            no_browser=True,
+        )
+        env1 = eng1.execute_intent(intent, now=FIXED_NOW)
+        self.assertEqual(env1.coverage_ledger["github"].status, "online_hit")
+        self.assertEqual(env1.coverage_ledger["hn"].status, "blindspot_skipped")
+        gh_calls_after_run1 = call_counts["gh_cli"]
+        # Clear transient timeout cooldown and resume
+        self.state.clear_cooldown("hn_algolia", "search", "search_content", "hn")
+
+        def hn_recovered(r: CompiledRoute, c: ExecutionContext) -> AdapterResponse:
+            call_counts["hn_algolia"] += 1
+            return AdapterResponse(
+                raw_text='{"hits":[1]}',
+                items=[
+                    build_evidence_item(
+                        platform="hn",
+                        url="https://news.ycombinator.com/item?id=51000001",
+                        title="Show HN: MCP Router",
+                        native_id="51000001",
+                        published_at="2026-12-28T06:00:00Z",
+                        raw_metrics={"score": 140},
+                    )
+                ],
+            )
+
+        eng2 = OmniReachEngine(kb=self.kb, state=self.state, adapter_registry={"gh_cli": gh_ok, "hn_algolia": hn_recovered})
+        env2 = eng2.resume_run(env1.run_id, now=FIXED_NOW)
+        self.assertIsNotNone(env2)
+        assert env2 is not None
+        # GitHub was NOT re-executed during resume!
+        self.assertEqual(call_counts["gh_cli"], gh_calls_after_run1)
+        self.assertEqual(env2.coverage_ledger["github"].status, "online_hit")
+        self.assertEqual(env2.coverage_ledger["hn"].status, "online_hit")
+        self.assertEqual(env2.request["resumed_from"], env1.run_id)
+        self.assertEqual(len(env2.items), 2)
+
+    def test_51_status_matrix_covers_all_17_phase2_platforms(self) -> None:
+        matrix = self.compiler.build_matrix()
+        plats = {row["platform"] for row in matrix}
+        expected = {
+            "aihot",
+            "bilibili",
+            "douyin",
+            "github",
+            "hn",
+            "reddit",
+            "tophub",
+            "v2ex",
+            "web_global",
+            "wechat_channels",
+            "wechat_mp",
+            "weibo",
+            "x",
+            "xiaohongshu",
+            "xiaoyuzhou",
+            "youtube",
+            "zhihu",
+        }
+        self.assertTrue(expected.issubset(plats), f"Missing platforms: {expected - plats}")
+
+    def test_52_cli_watch_and_resume_subcommands_roundtrip(self) -> None:
+        env_vars = {
+            "OMNIREACH_STATE_DIR": str(self.tmp_path / "p2_cli_state"),
+            "OMNIREACH_CACHE_DIR": str(self.tmp_path / "p2_cli_cache"),
+        }
+        with patch.dict(os.environ, env_vars):
+            b1 = io.StringIO()
+            with redirect_stdout(b1):
+                rc1 = cli_main(["watch", "add", "--platform", "github", "--actor", "anthropics", "--threshold", "2.5", "-f", "json"])
+            self.assertEqual(rc1, 0)
+            added = json.loads(b1.getvalue())
+            self.assertEqual(added["actor_id"], "anthropics")
+
+            b2 = io.StringIO()
+            with redirect_stdout(b2):
+                rc2 = cli_main(["watch", "list", "-f", "json"])
+            self.assertEqual(rc2, 0)
+            self.assertEqual(len(json.loads(b2.getvalue())), 1)
+
+            b3 = io.StringIO()
+            with redirect_stdout(b3):
+                rc3 = cli_main(["watch", "remove", added["watch_id"], "-f", "json"])
+            self.assertEqual(rc3, 0)
+            self.assertTrue(json.loads(b3.getvalue())["removed"])
+
+    def test_53_http_transport_decodes_gbk_charset_without_mojibake(self) -> None:
+        from omnireach.runtime import HttpTransport
+
+        gbk_bytes = '["AI写周报",["AI写周报神器","如何用AI写周报"]]'.encode("gb18030")
+        decoded_hdr = HttpTransport._decode_bytes(gbk_bytes, "application/json; charset=gbk")
+        decoded_auto = HttpTransport._decode_bytes(gbk_bytes, "")
+        self.assertIn("AI写周报神器", decoded_hdr)
+        self.assertIn("如何用AI写周报", decoded_auto)
+
 
 def asdict_entry(platform: str, required: bool, status: str, valid_items: int) -> dict:
     return {

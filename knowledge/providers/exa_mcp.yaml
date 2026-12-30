@@ -9,5 +9,8 @@ platforms:
   - x
   - wechat_mp
   - web_global
+  - reddit
+  - zhihu
+  - xiaoyuzhou
 capabilities:
   - search_content

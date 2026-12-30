@@ -1,0 +1,25 @@
+platform: v2ex
+display_name: "V2EX 技术社区"
+preferred_language: auto
+default_method: RANKING_SCAN
+required_fields:
+  - title
+  - url
+tracks:
+  - id: hot_and_latest_topics
+    kind: ranking_board
+    primary: true
+    method: RANKING_SCAN
+    chain:
+      - provider_id: v2ex_public
+        endpoint_id: topics_hot_latest
+        dialect: v2ex_public
+        gear: 1
+        tier: 0
+        verified: true
+      - provider_id: opencli_public
+        endpoint_id: v2ex_hot
+        dialect: v2ex_public
+        gear: 1
+        tier: 0
+        verified: true

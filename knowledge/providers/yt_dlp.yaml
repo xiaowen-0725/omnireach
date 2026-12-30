@@ -1,0 +1,13 @@
+provider_id: yt_dlp
+display_name: "yt-dlp Zero-Key YouTube Weekly Search & Subtitles"
+tier: 0
+gear: 1
+protocol: local_cli
+requires_bin:
+  - yt-dlp
+platforms:
+  - youtube
+capabilities:
+  - search_content
+  - watch_entities
+  - extract_video_transcript

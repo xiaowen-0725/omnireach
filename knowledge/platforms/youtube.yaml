@@ -1,0 +1,37 @@
+platform: youtube
+display_name: "YouTube"
+preferred_language: en
+default_method: KEYWORD_SEARCH
+required_fields:
+  - title
+  - url
+tracks:
+  - id: weekly_high_views
+    kind: native_index
+    primary: true
+    method: KEYWORD_SEARCH
+    chain:
+      - provider_id: yt_dlp
+        endpoint_id: search_weekly
+        dialect: youtube_ytdlp_weekly
+        gear: 1
+        tier: 0
+        verified: true
+      - provider_id: opencli_bridge
+        endpoint_id: youtube_search
+        dialect: youtube_ytdlp_weekly
+        gear: 2
+        tier: 0
+        verified: true
+      - provider_id: monid
+        endpoint_id: youtube_search
+        dialect: youtube_ytdlp_weekly
+        gear: 4
+        tier: 3
+        verified: false
+      - provider_id: glasser
+        endpoint_id: youtube_search
+        dialect: youtube_ytdlp_weekly
+        gear: 4
+        tier: 3
+        verified: false
