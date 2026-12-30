@@ -1,91 +1,98 @@
 ---
 name: omnireach
-description: Universal multi-source search router, platform-native query dialect compiler, trends/suggest expander, and incremental Watchlist CLI (OmniReach v3.0 Phase 1+2). Use when researching topics across 17 platforms (X, GitHub, HN, Bilibili, YouTube, Xiaohongshu, WeChat MP, WeChat Channels, Douyin, Reddit, Zhihu, Weibo, V2EX, Xiaoyuzhou, AIHOT, Tophub, Global Web), mining autocomplete pain queries, or monitoring creators for new & old-post breakout signals.
+description: Universal multi-source search router, platform-native query dialect compiler, discussion pain-point miner, snapshot diff engine, trends/suggest expander, and incremental Watchlist CLI (OmniReach v3.0 Complete). Use when researching topics across 17 platforms (X, GitHub, HN, Bilibili, YouTube, Xiaohongshu, WeChat MP, WeChat Channels, Douyin, Reddit, Zhihu, Weibo, V2EX, Xiaoyuzhou, AIHOT, Tophub, Global Web), mining raw comment/issue complaints & questions, comparing cross-time research snapshots, or monitoring creators for new & old-post breakout signals.
 ---
 
-# OmniReach v3.0 — Multi-Source Intelligence Skill
+# OmniReach v3.0 — Complete Multi-Source Intelligence Skill
 
-OmniReach (`omnireach`) is a zero-LLM, zero-daemon local orchestrator that compiles your research intent into platform-native query dialects, executes parallel + fallback gears across local CLIs (`gh`, `bili`, `yt-dlp`, `twitter`, `opencli`, `mcporter/exa`, `wx-downloader`), browser bridges (`OpenCLI` / `EGO-Browser TaskSpace`), curated meta-aggregators (`AIHOT`, `Tophub`, `DailyHot`), and optional API/MCP gateways (`RedFox 红狐`, `GUAIKEI 怪客`, `DataXAPI`, `Monid`, `Glasser`, `Tavily`, `Bocha`, `Metaso`, `GNews`), validates semantic health (`M4 ↔ M5`), and outputs provenance-deduplicated, platform-calibrated evidence (`EvidenceEnvelope`).
+OmniReach (`omnireach`) is a zero-LLM, zero-daemon local intelligence engine that compiles your research intent into platform-native query dialects, orchestrates 17 platforms across 25 active/dormant providers (`gh`, `bili`, `yt-dlp`, `twitter`, `opencli`, `ego-browser`, `mcporter/exa`, `wx-downloader`, `AIHOT`, `Tophub`, `DailyHot`, plus optional `RedFox`, `GUAIKEI`, `DataXAPI`, `Monid`, `Glasser`, `Tavily`, `Bocha`, `Metaso`, `GNews`), validates every attempt (`M4 ↔ M5`), mines raw user discussions (`read_discussions`), diffs cross-time runs (`snapshot_diff`), and outputs provenance-calibrated evidence (`EvidenceEnvelope`).
 
-## Core Commands
+## Command Playbook
 
-Always invoke `/Users/zhoujw/develop/github/omnireach/bin/omnireach`:
+Invoke `/Users/zhoujw/develop/github/omnireach/bin/omnireach` (or `omnireach` if `~/.local/bin` is on `PATH`):
 
-### 1. Check 17-Platform Readiness Matrix & Dormant Key Slots (Strictly Read-Only)
+### 1. Inspect Readiness Matrix, Dormant Slots & Cross-Industry Profiles (Read-Only)
 ```bash
-/Users/zhoujw/develop/github/omnireach/bin/omnireach status --matrix
+omnireach status --matrix
+omnireach profiles
 ```
 
 ### 2. Multi-Platform Hot Rankings & Meta-Aggregator Unwrapping
 ```bash
-/Users/zhoujw/develop/github/omnireach/bin/omnireach hot --platforms aihot,hn,github,v2ex --limit 10
+omnireach hot --platforms aihot,hn,github,v2ex --limit 10
 ```
 
-### 3. Zero-Key Autocomplete Pain Queries & Google Trends
+### 3. Zero-Key Autocomplete Pain Mining & Google Trends
 ```bash
-/Users/zhoujw/develop/github/omnireach/bin/omnireach suggest "AI写周报" --sources bilibili,youtube,google,baidu,trends --geo US
+omnireach suggest "AI写周报" --sources bilibili,baidu,youtube,google,trends --geo US
 ```
 
-### 4. Quick Search + Optional Bounded 2nd-Round Expansion (`--expand`)
+### 4. Quick Search + Bounded 2nd-Round Expansion (`--expand`)
 ```bash
-/Users/zhoujw/develop/github/omnireach/bin/omnireach search "Claude Code MCP" --profile creator-topic --time 7d --expand --explain
+omnireach search "Cursor" --profile product-intel --time 14d --expand --explain
 ```
 
-### 5. Structured Multi-Facet Agent Research (`QueryIR` Mode — Recommended for Complex Research)
-When acting as an AI Agent conducting deep cross-language / creator-topic / product-intel research, construct a structured `QueryIR` YAML or JSON via stdin (`--intent -`) so your exact Chinese pain terms and English source terms route cleanly:
+### 5. Structured Multi-Facet Agent Research (`QueryIR` Mode — Recommended for Agents)
+Choose the profile matching the user's goal (`creator-topic`, `product-intel`, `investor-pulse`, `tech-radar`) and pass structured `QueryIR` via `--intent -`:
+
+- **`creator-topic`** (自媒体选题蓝海): separates overseas discovery (`en`), domestic demand pain (`zh`, `role: demand`), and domestic supply check (`zh`, `role: supply`), gated against false blue oceans when required Chinese channels are offline.
+- **`product-intel`** (竞品与吐槽情报): pairs discovery with `role: counter` (bugs, pricing limits, alternatives) and follow-up `omnireach discussions --run <run_id>`.
+- **`investor-pulse`** (投研交叉核验): enforces multi-origin provenance dedup + `role: corroboration` vs `role: counter` (valuation/risk bear case -> `contested_signals`).
+- **`tech-radar`** (技术架构趋势): focuses on `github` (`TIME_SLICE`), `hn`, `v2ex`, `youtube`, `aihot`.
 
 ```bash
-/Users/zhoujw/develop/github/omnireach/bin/omnireach run --intent - -f md --explain <<'EOF'
-objective: "评估 AI 自动整理会议纪要与待办在海外的爆发度及国内自媒体供需缺口"
-profile: creator-topic
+omnireach run --intent - -f md --explain <<'EOF'
+objective: "拆解 Cursor 与 Claude Code 在开发者中的真实定价/限额痛点与迁移趋势"
+profile: product-intel
 depth: standard
 expand_round2: true
-platforms: [x, github, hn, youtube, bilibili, xiaohongshu, wechat_mp, aihot, v2ex]
-required_platforms: [x, github, bilibili, xiaohongshu, wechat_mp]
+platforms: [github, hn, v2ex, reddit, youtube, bilibili, zhihu]
+required_platforms: [github, hn, bilibili]
 constraints:
-  published_within: "7d"
+  published_within: "14d"
   sort: popular
-  limit_per_platform: 10
+  limit_per_platform: 8
 facets:
-  - id: overseas_primary
+  - id: primary_product
     role: discovery
     terms:
-      en: ["AI meeting notes workflow", "Claude Code meeting summary"]
-      zh: ["AI 会议纪要"]
-    platforms: [x, github, hn, youtube, aihot]
-  - id: domestic_demand
-    role: demand
+      en: ["Cursor vs Claude Code", "Claude Code MCP"]
+      zh: ["Cursor 对比 Claude Code"]
+  - id: friction_and_switching
+    role: counter
     terms:
-      zh: ["会议录音整理太慢", "自动会议纪要"]
-    platforms: [bilibili, xiaohongshu, zhihu]
-  - id: domestic_supply
-    role: supply
-    terms:
-      zh: ["AI 会议纪要 工作流"]
-    platforms: [wechat_mp, bilibili, xiaohongshu]
+      en: ["Claude Code usage limit bug", "Cursor pricing alternative"]
+      zh: ["Cursor 额度消耗太快", "Claude Code 避坑"]
+    platforms: [hn, reddit, v2ex, zhihu, bilibili]
 EOF
 ```
 
-### 6. Incremental Watchlist Monitoring (`NEW_ITEM` + Old-Post `SIGNAL_CROSSED`)
+### 6. Raw Comment & Issue Pain-Point Clustering (`discussions`)
+Always distinguish `raw_comments` (actual user quotes) from `provider_digest`.
 ```bash
-# Add benchmark creators/repos to incremental watchlist
-/Users/zhoujw/develop/github/omnireach/bin/omnireach watch add --platform github --actor anthropics --threshold 3.0 --lookback-days 14
-/Users/zhoujw/develop/github/omnireach/bin/omnireach watch add --platform youtube --actor "@NateHerk" --threshold 3.0
-/Users/zhoujw/develop/github/omnireach/bin/omnireach watch list
-/Users/zhoujw/develop/github/omnireach/bin/omnireach watch check
+# Mine top discussable items from a completed run (Bilibili, HN, V2EX, GitHub Open Issues + OpenCLI when online)
+omnireach discussions --run <run_id> --top 5 --limit 20
+
+# Or inspect specific URLs directly
+omnireach discussions --url "https://github.com/anthropics/claude-code" --url "https://news.ycombinator.com/item?id=51093851"
 ```
 
-### 7. Checkpoint Resume & Orthogonal Gap-Filling
+### 7. Cross-Time Snapshot Diff (`diff`)
+Track what changed between last week's run and today's run (new origins, dropped items, star/view spikes, new entrants, conclusion transitions):
 ```bash
-# Resume an interrupted or partial run (skips already-succeeded platforms!)
-/Users/zhoujw/develop/github/omnireach/bin/omnireach resume <run_id> --explain
-
-# Fill blindspot gaps (requires --allow-paid + ceiling to unlock Tier-3 paid APIs)
-/Users/zhoujw/develop/github/omnireach/bin/omnireach fill-gaps <run_id> --wake-browser
+omnireach diff <earlier_run_id> <later_run_id>
 ```
 
-## Guardrails & Policy Rules
-- **Never spend paid API quota silently**: Tier-3 metered providers (`RedFox`, `GUAIKEI`, `Monid`, `Glasser`) are strictly locked unless the user explicitly passes `--allow-paid --max-cost-usd <N>` or `--max-cost-cny <N>`. Broker gateways (`Monid` / `Glasser`) run `/quote` preflight and verify `Idempotency-Key` before spending.
-- **Never fake a blue ocean from blindspots**: Always check `assessment.conclusion_status` and `coverage_ledger`. If `conclusion_status == "insufficient_evidence"`, report which required platforms were `blindspot_skipped` and offer `resume` / `fill-gaps`.
-- **Material rail isolation**: `xiaoyuzhou` (podcasts) is tagged `EvidenceRole.MATERIAL` and enriches quotes/insights without inflating mass `demand_strength`.
-- **Commercial compliance**: Add `--commercial` when collecting data for commercial distribution so `non_commercial_only` sources (`AIHOT`) are skipped (`LICENSE_SKIPPED`).
+### 8. Incremental Watchlist Monitoring (`watch`) & Checkpoint Resume (`resume` / `fill-gaps`)
+```bash
+omnireach watch add --platform youtube --actor "@NateHerk" --threshold 2.5 --lookback-days 14
+omnireach watch check
+omnireach resume <run_id> --explain
+omnireach fill-gaps <run_id> --wake-browser
+```
+
+## Non-Negotiable Guardrails
+- **Paid API hard lock**: Never pass `--allow-paid` without explicit user authorization and an explicit `--max-cost-usd` or `--max-cost-cny` ceiling.
+- **Anti-false-blue-ocean**: Never claim a domestic blue ocean if `assessment.conclusion_status == "insufficient_evidence"` or required channels show `blindspot_skipped`.
+- **Material rail isolation**: `xiaoyuzhou` podcasts carry `evidence_role: material` and must never be counted as mass demand volume.
+- **Commercial compliance**: Pass `--commercial` when collecting data for commercial distribution (`AIHOT` auto-skips as `LICENSE_SKIPPED`).

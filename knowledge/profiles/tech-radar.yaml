@@ -1,9 +1,11 @@
 id: tech-radar
 display_name: "技术架构与开源趋势雷达"
-description: "追踪一手开源项目、Hacker News 工程讨论与 AIHOT 精选前沿技术动态。"
+description: "追踪一手开源项目、Hacker News 与 V2EX 工程讨论、YouTube 深度演示与 AIHOT 前沿技术动态。"
 default_platforms:
   - github
   - hn
+  - v2ex
+  - youtube
   - x
   - aihot
   - web_global

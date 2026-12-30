@@ -86,7 +86,7 @@ class QueryPlanner:
             intent.required_roles = list(profile_cfg.get("required_roles") or [EvidenceRole.DISCOVERY])
 
         # Expand simple single-string CLI query into structured multi-facet QueryIR using Lexicon relations
-        lex_meta = self._expand_facets_with_lexicon(intent, query_en_override)
+        lex_meta = self._expand_facets_with_lexicon(intent, query_en_override, profile_cfg)
 
         # Phased browser sampling budget allocation (Codex P0 patch §1.4)
         sampling_cfg = profile_cfg.get("sampling_budget") or {
@@ -116,7 +116,10 @@ class QueryPlanner:
                     intent.constraints.exclude_topics.append(nt)
         return intent, plan_meta
 
-    def _expand_facets_with_lexicon(self, intent: QueryIR, query_en_override: str | None) -> dict[str, Any]:
+    def _expand_facets_with_lexicon(
+        self, intent: QueryIR, query_en_override: str | None, profile_cfg: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        p_cfg = profile_cfg or {}
         matched_concepts: list[str] = []
         negative_terms: list[str] = []
         raw_q = intent.raw_query.strip()
@@ -193,13 +196,29 @@ class QueryPlanner:
                         platforms=["xiaohongshu", "douyin", "bilibili", "zhihu"],
                     )
                 )
-            if has_cjk:
+            if has_cjk and EvidenceRole.SUPPLY in (p_cfg.get("required_roles") or [EvidenceRole.SUPPLY]):
                 intent.facets.append(
                     QueryFacet(
                         id="chinese_supply_check",
                         role=EvidenceRole.SUPPLY,
                         terms_zh=[raw_q],
                         platforms=["wechat_mp", "bilibili", "xiaohongshu", "x"],
+                    )
+                )
+            # Profile-driven COUNTER / risk / friction facet (e.g. product-intel & investor-pulse)
+            if EvidenceRole.COUNTER in (p_cfg.get("required_roles") or []):
+                counter_suffix_zh = list(p_cfg.get("counter_suffix_zh") or ["避坑", "替代"])
+                counter_suffix_en = list(p_cfg.get("counter_suffix_en") or ["issues", "alternative"])
+                en_seed = en_core[0] if en_core else raw_q
+                c_zh = [f"{raw_q} {counter_suffix_zh[0]}"] if has_cjk else []
+                c_en = [f"{en_seed} {counter_suffix_en[0]}"] if en_seed else []
+                intent.facets.append(
+                    QueryFacet(
+                        id="profile_counter_check",
+                        role=EvidenceRole.COUNTER,
+                        terms_zh=c_zh,
+                        terms_en=c_en,
+                        platforms=list(p_cfg.get("counter_platforms") or ["hn", "reddit", "xiaohongshu", "zhihu", "v2ex"]),
                     )
                 )
             if entities and intent.depth == "thorough":

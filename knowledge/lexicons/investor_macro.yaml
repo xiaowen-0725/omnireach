@@ -1,0 +1,48 @@
+domain: investor_macro
+version: "3.0"
+concepts:
+  - id: llm_monetization_valuation
+    triggers:
+      - 大模型估值
+      - ai商业化
+      - 算力泡沫
+      - openai估值
+      - anthropic营收
+    relations:
+      CROSS_LANG:
+        - "AI foundation model revenue burn rate valuation"
+        - "enterprise AI ROI adoption reality check"
+      ALIAS:
+        - AI独角兽营收拆解
+        - 大模型盈利模式
+      PAIN:
+        - 推理成本居高不下
+        - 付费留存率低
+      ENTITY:
+        - OpenAI
+        - Anthropic
+        - DeepSeek
+        - NVIDIA
+
+  - id: ai_chip_supply_chain
+    triggers:
+      - 国产算力
+      - 昇腾
+      - 英伟达
+      - gpu芯片
+      - 算力集群
+    relations:
+      CROSS_LANG:
+        - "Huawei Ascend vs Nvidia AI chip supply chain"
+        - "China AI inference cluster capacity"
+      ALIAS:
+        - 算力国产替代进展
+        - 训练推理芯片格局
+      PAIN:
+        - 算子生态适配难
+        - 产能良率瓶颈
+      ENTITY:
+        - NVIDIA
+        - Huawei Ascend
+        - TSMC
+        - SMIC

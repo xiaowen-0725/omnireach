@@ -484,12 +484,28 @@ class EvidenceFusionEngine:
             reasons.append(
                 f"Required coverage ratio {req_done}/{req_total} ({req_ratio:.0%}) is below threshold {min_required_ratio:.0%}; missing: {', '.join(missing_names)}"
             )
-        elif cn_required and len(cn_completed) == len(cn_required) and len(overseas_actors) >= 3 and len(cn_hits) <= 1:
+        elif (
+            intent.profile == "creator-topic"
+            and cn_required
+            and len(cn_completed) == len(cn_required)
+            and len(overseas_actors) >= 3
+            and len(cn_hits) <= 1
+        ):
             status = "blue_ocean_candidate"
             reasons.append(
                 f"Overseas resonance confirmed across {len(overseas_actors)} independent actors while all {len(cn_required)} required Chinese channels are online with {len(cn_hits)} hits"
             )
-        elif supply_raw >= 0.75:
+        elif intent.profile == "investor-pulse" and contradictions >= 2 and len(origins) >= 4:
+            status = "contested_signals"
+            reasons.append(
+                f"Found {len(origins)} independent origins alongside {contradictions} counter/risk signals — weigh bull vs bear evidence carefully"
+            )
+        elif intent.profile == "product-intel" and (contradictions >= 2 or len([c for it in signal_items for c in it.top_comments if "pain_complaint" in c.pain_tags or "pricing_concern" in c.pain_tags]) >= 3):
+            status = "high_friction_opportunity"
+            reasons.append(
+                f"Detected concentrated user complaints/alternatives ({contradictions} counter signals across {len(actors)} actors) — actionable product gap"
+            )
+        elif intent.profile == "creator-topic" and supply_raw >= 0.75:
             status = "red_ocean_saturated"
             reasons.append(f"High existing supply density ({len(supply_items)} matched supply items across target channels)")
         elif not valid_items:

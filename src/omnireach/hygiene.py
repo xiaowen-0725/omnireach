@@ -45,7 +45,7 @@ PROMPT_INJECTION_TAIL_RE = re.compile(
 )
 
 QUESTION_OR_PAIN_RE = re.compile(
-    r"求模板|怎么弄|怎么配|怎么做|能不能|可以自动|求教程|求分享|报错|打不开|封号|收费吗|免费吗|替代|对比|哪个好|\?|？",
+    r"求模板|怎么弄|怎么配|怎么做|能不能|可以自动|求教程|求分享|报错|打不开|封号|收费吗|免费吗|替代|对比|哪个好|太贵|限额|bug|broken|how\s+to|why\s+does|alternative|\?|？",
     re.I,
 )
 
@@ -335,15 +335,23 @@ def validate_attempt_items(
 
 
 def classify_comment(text: str, likes: Any = None, author: str | None = None) -> CommentSample:
-    cleaned = clean_text(text, max_len=240)
+    import html
+
+    cleaned = clean_text(html.unescape(text or ""), max_len=360)
     cnt, _ = parse_metric_count(likes)
     tags: list[str] = []
-    if re.search(r"求模板|求教程|求分享|怎么配|怎么弄|怎么做", cleaned):
+    if re.search(r"求.{0,6}(?:模板|教程|分享|配置|指路)|有.{0,4}(?:教程|模板)吗|怎么配|怎么弄|怎么做|how\s+to|tutorial|guide|workflow\s+for|step\s+by\s+step", cleaned, re.I):
         tags.append("how_to_demand")
-    if re.search(r"能不能|可以自动|支持.*吗|希望", cleaned):
+    if re.search(r"能不能|可以自动|支持.*吗|希望|建议增加|要是有|feature\s+request|wish\s+it|would\s+love|please\s+add", cleaned, re.I):
         tags.append("feature_wish")
-    if re.search(r"报错|失败|卡住|不好用|封号|坑", cleaned):
+    if re.search(r"报错|失败|卡住|卡死|不好用|封号|降智|垃圾|失望|坑|隐私|spyware|bug|broken|crash|slow|disappointed|unusable|terrible|worst|issue", cleaned, re.I):
         tags.append("pain_complaint")
+    if re.search(r"太贵|收费|氪金|订阅|割韭菜|额度|限额|耗\s*token|烧钱|pricing|expensive|overpriced|usage\s+limit|rate\s+limit|quota|billing|cost|subscription", cleaned, re.I):
+        tags.append("pricing_concern")
+    if re.search(r"替代|平替|对比|哪个好|不如|换回|切走|转去|vs\b|versus|alternative|switch\s+to|migrate|better\s+than|compare", cleaned, re.I):
+        tags.append("alternative_comparison")
+    if re.search(r"好用|神器|太强|省时间|真香|实用|牛逼|amazing|awesome|love\s+this|game\s+changer|super\s+useful|works\s+great", cleaned, re.I):
+        tags.append("positive_praise")
     is_q = bool(QUESTION_OR_PAIN_RE.search(cleaned))
     return CommentSample(text=cleaned, likes=cnt, author=author, is_question=is_q, pain_tags=tags)
 

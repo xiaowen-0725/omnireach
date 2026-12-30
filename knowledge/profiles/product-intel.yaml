@@ -1,23 +1,39 @@
 id: product-intel
-display_name: "产品竞品与用户痛点情报"
-description: "聚焦真实用户吐槽、求助热评与替代方案对比，服务产品需求挖掘与竞品体验拆解。"
+display_name: "产品竞品与用户吐槽痛点情报"
+description: "聚焦真实用户吐槽、定价/额度摩擦、求助热评与替代方案对比，服务产品需求挖掘与竞品体验拆解。"
 default_platforms:
   - x
   - hn
   - github
+  - reddit
+  - v2ex
   - xiaohongshu
   - bilibili
+  - zhihu
   - wechat_mp
-  - web_global
 required_platforms:
   - x
   - hn
-  - xiaohongshu
+  - github
   - bilibili
 required_roles:
   - discovery
   - demand
   - counter
+counter_suffix_zh:
+  - 避坑
+  - 吐槽
+  - 平替
+counter_suffix_en:
+  - issues
+  - alternative
+  - disappointed
+counter_platforms:
+  - hn
+  - reddit
+  - v2ex
+  - zhihu
+  - xiaohongshu
 min_required_coverage_ratio: 0.75
 sampling_budget:
   max_browser_actions: 12

@@ -1310,6 +1310,326 @@ class OmniReachGoldenBenchmarkTests(unittest.TestCase):
         self.assertIn("AI写周报神器", decoded_hdr)
         self.assertIn("如何用AI写周报", decoded_auto)
 
+    # =========================================================================
+    # Category G: Phase 3 Discussions, Snapshot Diff & Profile Matrix (54-70)
+    # =========================================================================
+
+    def test_54_discussions_comment_classification_all_six_buckets(self) -> None:
+        from omnireach.hygiene import classify_comment
+
+        c1 = classify_comment("求模板，怎么配 Claude Code &amp; MCP？", likes=42)
+        self.assertIn("how_to_demand", c1.pain_tags)
+        self.assertIn("&", c1.text)
+        self.assertTrue(c1.is_question)
+
+        c2 = classify_comment("希望支持自动导出 Notion，能不能加这个功能", likes=15)
+        self.assertIn("feature_wish", c2.pain_tags)
+
+        c3 = classify_comment("Always crashes with a bug and feels unusable", likes=80)
+        self.assertIn("pain_complaint", c3.pain_tags)
+
+        c4 = classify_comment("Max subscription usage limit hits way too fast, overpriced!", likes=120)
+        self.assertIn("pricing_concern", c4.pain_tags)
+
+        c5 = classify_comment("Switched to Codex CLI as an alternative vs Cursor", likes=30)
+        self.assertIn("alternative_comparison", c5.pain_tags)
+
+        c6 = classify_comment("太强了真香神器，省时间！", likes=25)
+        self.assertIn("positive_praise", c6.pain_tags)
+
+    def test_55_discussions_clustering_scoring_and_raw_comments_grade(self) -> None:
+        from omnireach.discussions import RawDiscussionEntry, cluster_discussions
+
+        entries = [
+            RawDiscussionEntry("github", "https://github.com/a/b/issues/1", "a/b", "Max plan usage limit exhausted too fast, overpriced", "u1", 500, False, ["pricing_concern", "pain_complaint"]),
+            RawDiscussionEntry("hn", "https://news.ycombinator.com/item?id=1", "HN", "Usage limit pricing feels way too expensive", "u2", 80, False, ["pricing_concern"]),
+            RawDiscussionEntry("bilibili", "https://www.bilibili.com/video/BV1x", "B站", "求教程，怎么配 MCP 工作流？", "u3", 35, True, ["how_to_demand"]),
+            RawDiscussionEntry("bilibili", "https://www.bilibili.com/video/BV1x", "B站", "求教程，怎么配 MCP 工作流？", "u3", 35, True, ["how_to_demand"]),  # duplicate
+            RawDiscussionEntry("v2ex", "https://www.v2ex.com/t/1", "V2EX", "大家有没有好用的平替方案对比？", "u4", 12, True, ["alternative_comparison"]),
+        ]
+        rep = cluster_discussions(entries)
+        self.assertEqual(rep["evidence_grade"], "raw_comments")
+        self.assertEqual(rep["raw_comments_count"], 4)  # deduped!
+        self.assertEqual(rep["distinct_authors"], 4)
+        self.assertEqual(rep["clusters"][0]["cluster_id"], "pricing_concern")
+        self.assertTrue(any(t["term"] == "limit" or t["term"] == "usage" for t in rep["recurring_terms"]))
+        self.assertTrue(any("Pricing/quota friction" in s for s in rep["actionable_signals"]))
+
+    def test_56_discussions_fetch_hn_algolia_children_tree(self) -> None:
+        from omnireach.discussions import fetch_url_discussions
+
+        fake_hn = {
+            "title": "Claude Desktop Check",
+            "children": [
+                {
+                    "author": "alice",
+                    "points": 12,
+                    "text": "<p>Unexpected spyware bug in desktop client!</p>",
+                    "children": [{"author": "bob", "points": 5, "text": "Is there an open source alternative?"}],
+                }
+            ],
+        }
+
+        class _MockHttp:
+            def get(self, url: str, **kwargs: object):
+                return 200, json.dumps(fake_hn), {}, None
+
+        rows, st = fetch_url_discussions("https://news.ycombinator.com/item?id=51093851", _MockHttp())  # type: ignore[arg-type]
+        self.assertEqual(st, "ok")
+        self.assertEqual(len(rows), 2)
+        self.assertIn("pain_complaint", rows[0].pain_tags)
+        self.assertIn("alternative_comparison", rows[1].pain_tags)
+
+    def test_57_discussions_fetch_v2ex_public_replies(self) -> None:
+        from omnireach.discussions import fetch_url_discussions
+
+        fake_v2 = [
+            {"member": {"username": "dev1"}, "content": "额度太贵了，不如切去本地模型平替"},
+            {"member": {"username": "dev2"}, "content": "确实好用，省时间真香"},
+        ]
+
+        class _MockHttp:
+            def get(self, url: str, **kwargs: object):
+                return 200, json.dumps(fake_v2), {}, None
+
+        rows, st = fetch_url_discussions("https://www.v2ex.com/t/1268544", _MockHttp())  # type: ignore[arg-type]
+        self.assertEqual(st, "ok")
+        self.assertEqual(len(rows), 2)
+        self.assertIn("pricing_concern", rows[0].pain_tags)
+        self.assertIn("positive_praise", rows[1].pain_tags)
+
+    def test_58_discussions_fetch_github_open_issues_skips_prs(self) -> None:
+        from omnireach.discussions import fetch_url_discussions
+
+        fake_issues = [
+            {"number": 10, "title": "[BUG] Hitting usage limits too fast", "body": "Quota exhausted", "comments": 950, "html_url": "https://github.com/org/repo/issues/10", "user": {"login": "u1"}},
+            {"number": 11, "title": "Fix typo", "body": "", "comments": 2, "pull_request": {"url": "..."}, "html_url": "https://github.com/org/repo/pull/11", "user": {"login": "u2"}},
+        ]
+        with patch("omnireach.discussions.run_cli_json", return_value=(0, json.dumps(fake_issues), fake_issues)):
+            rows, st = fetch_url_discussions("https://github.com/org/repo", None)  # type: ignore[arg-type]
+        self.assertEqual(st, "ok")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].likes, 950)
+        self.assertIn("pricing_concern", rows[0].pain_tags)
+
+    def test_59_discussions_fetch_bilibili_view_and_replies(self) -> None:
+        from omnireach.discussions import fetch_url_discussions
+
+        class _MockHttp:
+            def get(self, url: str, **kwargs: object):
+                if "view?bvid=" in url:
+                    return 200, json.dumps({"code": 0, "data": {"aid": 99999, "title": "B站实战视频"}}), {}, None
+                return 200, json.dumps({"code": 0, "data": {"replies": [{"like": 45, "content": {"message": "求模板怎么弄？"}, "member": {"uname": "学习者"}}]}}), {}, None
+
+        rows, st = fetch_url_discussions("https://www.bilibili.com/video/BV1abc123456", _MockHttp())  # type: ignore[arg-type]
+        self.assertEqual(st, "ok")
+        self.assertEqual(len(rows), 1)
+        self.assertIn("how_to_demand", rows[0].pain_tags)
+
+    def test_60_discussions_opencli_site_skips_cleanly_when_bridge_offline(self) -> None:
+        from omnireach.discussions import fetch_url_discussions
+
+        rows, st = fetch_url_discussions("https://www.xiaohongshu.com/explore/66aabbcc", None, opencli_online=False)  # type: ignore[arg-type]
+        self.assertEqual(rows, [])
+        self.assertEqual(st, "opencli_bridge_offline")
+
+    def test_61_discussions_analyze_run_combines_stored_and_live_comments(self) -> None:
+        from omnireach.discussions import analyze_run_discussions
+
+        seed_env = {
+            "schema_version": "3.0",
+            "run_id": "run_disc_01",
+            "request": {"raw_query": "Claude Code"},
+            "coverage_ledger": {},
+            "assessment": {"conclusion_status": "supported"},
+            "items": [
+                {
+                    "platform": "v2ex",
+                    "title": "Claude 讨论",
+                    "canonical_url": "https://www.v2ex.com/t/1268544",
+                    "top_comments": [{"text": "求一份详细配置教程", "likes": 10, "author": "stored_u"}],
+                }
+            ],
+            "gaps": [],
+            "attempts": [],
+            "dormant_slots": [],
+            "hygiene_stats": {},
+        }
+        self.state.save_run("run_disc_01", "product-intel", {"raw_query": "Claude Code"}, seed_env)
+
+        class _MockHttp:
+            def get(self, url: str, **kwargs: object):
+                return 200, json.dumps([{"member": {"username": "live_u"}, "content": "订阅太贵额度不够用"}]), {}, None
+
+        rep = analyze_run_discussions("run_disc_01", self.state, _MockHttp(), top_n=2, no_browser=True)  # type: ignore[arg-type]
+        self.assertIsNotNone(rep)
+        assert rep is not None
+        self.assertEqual(rep["raw_comments_count"], 2)
+        cids = {c["cluster_id"] for c in rep["clusters"]}
+        self.assertIn("how_to_demand", cids)
+        self.assertIn("pricing_concern", cids)
+
+    def test_62_snapshot_diff_detects_new_dropped_and_metric_movers(self) -> None:
+        from omnireach.snapshot_diff import diff_envelopes
+
+        before = {
+            "run_id": "run_t1",
+            "request": {"raw_query": "MCP"},
+            "coverage_ledger": {"github": {"status": "online_hit", "valid_items": 2}},
+            "assessment": {"conclusion_status": "supported", "demand_strength": 0.2, "supply_density": 0.1, "trend_strength": 0.2, "independent_origins": 2, "independent_actors": 2, "required_coverage_ratio": 1.0},
+            "items": [
+                {"origin_id": "github:org/rising", "platform": "github", "title": "org/rising", "canonical_url": "https://github.com/org/rising", "actor_id": "github:org", "metrics": {"stars": 100}},
+                {"origin_id": "github:org/old", "platform": "github", "title": "org/old", "canonical_url": "https://github.com/org/old", "actor_id": "github:old", "metrics": {"stars": 50}},
+            ],
+        }
+        after = {
+            "run_id": "run_t2",
+            "request": {"raw_query": "MCP"},
+            "coverage_ledger": {"github": {"status": "online_hit", "valid_items": 2}},
+            "assessment": {"conclusion_status": "supported", "demand_strength": 0.5, "supply_density": 0.2, "trend_strength": 0.6, "independent_origins": 2, "independent_actors": 2, "required_coverage_ratio": 1.0},
+            "items": [
+                {"origin_id": "github:org/rising", "platform": "github", "title": "org/rising", "canonical_url": "https://github.com/org/rising", "actor_id": "github:org", "metrics": {"stars": 400}},
+                {"origin_id": "github:fresh/newrepo", "platform": "github", "title": "fresh/newrepo", "canonical_url": "https://github.com/fresh/newrepo", "actor_id": "github:fresh", "metrics": {"stars": 90}},
+            ],
+        }
+        d = diff_envelopes(before, after)
+        self.assertEqual(d["retained_count"], 1)
+        self.assertEqual([x["origin_id"] for x in d["new_origins"]], ["github:fresh/newrepo"])
+        self.assertEqual([x["origin_id"] for x in d["dropped_origins"]], ["github:org/old"])
+        self.assertEqual(d["new_actors"], ["github:fresh"])
+        self.assertEqual(d["metric_movers"][0]["metric_changes"]["stars"]["pct_change"], 300.0)
+
+    def test_63_snapshot_diff_tracks_coverage_and_assessment_deltas(self) -> None:
+        from omnireach.snapshot_diff import diff_envelopes
+
+        b = {
+            "run_id": "r1",
+            "request": {"raw_query": "AI"},
+            "coverage_ledger": {"xiaohongshu": {"status": "blindspot_skipped", "valid_items": 0}},
+            "assessment": {"conclusion_status": "insufficient_evidence", "demand_strength": 0.1, "supply_density": 0.0, "trend_strength": 0.1, "independent_origins": 2, "independent_actors": 2, "required_coverage_ratio": 0.6},
+            "items": [],
+        }
+        a = {
+            "run_id": "r2",
+            "request": {"raw_query": "AI"},
+            "coverage_ledger": {"xiaohongshu": {"status": "online_hit", "valid_items": 6}},
+            "assessment": {"conclusion_status": "supported", "demand_strength": 0.6, "supply_density": 0.3, "trend_strength": 0.5, "independent_origins": 8, "independent_actors": 7, "required_coverage_ratio": 1.0},
+            "items": [],
+        }
+        d = diff_envelopes(b, a)
+        self.assertTrue(d["assessment_delta"]["conclusion_changed"])
+        self.assertAlmostEqual(d["assessment_delta"]["required_coverage_ratio_delta"], 0.4, places=3)
+        self.assertEqual(d["coverage_changes"][0]["after_status"], "online_hit")
+
+    def test_64_snapshot_diff_runs_from_sqlite(self) -> None:
+        from omnireach.snapshot_diff import diff_runs
+
+        e1 = {"run_id": "run_db_1", "request": {"raw_query": "q"}, "coverage_ledger": {}, "assessment": {"conclusion_status": "supported"}, "items": []}
+        e2 = {"run_id": "run_db_2", "request": {"raw_query": "q"}, "coverage_ledger": {}, "assessment": {"conclusion_status": "red_ocean_saturated"}, "items": [{"origin_id": "x:1", "platform": "x", "title": "new", "canonical_url": "https://x.com/a/status/1", "metrics": {}}]}
+        self.state.save_run("run_db_1", "creator-topic", {"raw_query": "q"}, e1)
+        self.state.save_run("run_db_2", "creator-topic", {"raw_query": "q"}, e2)
+        d = diff_runs("run_db_1", "run_db_2", self.state)
+        self.assertIsNotNone(d)
+        assert d is not None
+        self.assertEqual(len(d["new_origins"]), 1)
+        self.assertEqual(d["assessment_delta"]["conclusion_after"], "red_ocean_saturated")
+
+    def test_65_product_intel_profile_auto_generates_counter_facet(self) -> None:
+        intent = QueryIR(raw_query="Cursor", profile="product-intel")
+        prepared, _meta = self.planner.prepare_intent(intent)
+        roles = {f.id: f.role for f in prepared.facets}
+        self.assertEqual(roles.get("profile_counter_check"), EvidenceRole.COUNTER)
+        counter_facet = next(f for f in prepared.facets if f.id == "profile_counter_check")
+        self.assertTrue(any("issues" in t.lower() for t in counter_facet.terms_en))
+
+    def test_66_investor_pulse_profile_emits_contested_signals_on_counter_evidence(self) -> None:
+        items = [
+            build_evidence_item(platform="hn", url=f"https://news.ycombinator.com/item?id={500+i}", title=f"Story {i}", author_handle=f"u{i}", evidence_role=EvidenceRole.CORROBORATION if i < 3 else EvidenceRole.COUNTER)
+            for i in range(5)
+        ]
+        ledger = {"hn": PlatformCoverageEntry(platform="hn", required=True, status="online_hit", valid_items=5)}
+        _fused, ass, _ = self.fusion.fuse_and_assess(items, ledger, QueryIR(raw_query="OpenAI估值", profile="investor-pulse"), now=FIXED_NOW)
+        self.assertEqual(ass.conclusion_status, "contested_signals")
+        self.assertGreaterEqual(ass.contradiction_count, 2)
+
+    def test_67_product_intel_profile_emits_high_friction_opportunity(self) -> None:
+        items = [
+            build_evidence_item(platform="reddit", url=f"https://reddit.com/r/ai/comments/abc{i}", title=f"Complaint {i}", author_handle=f"u{i}", evidence_role=EvidenceRole.COUNTER)
+            for i in range(3)
+        ]
+        ledger = {"reddit": PlatformCoverageEntry(platform="reddit", required=True, status="online_hit", valid_items=3)}
+        _fused, ass, _ = self.fusion.fuse_and_assess(items, ledger, QueryIR(raw_query="Cursor", profile="product-intel"), now=FIXED_NOW)
+        self.assertEqual(ass.conclusion_status, "high_friction_opportunity")
+
+    def test_68_product_saas_and_investor_macro_lexicons_loaded(self) -> None:
+        i1, m1 = self.planner.prepare_intent(QueryIR(raw_query="Cursor", profile="product-intel"))
+        self.assertIn("ai_coding_ide_competition", m1["lexicon_matched_concepts"])
+        i2, m2 = self.planner.prepare_intent(QueryIR(raw_query="国产算力", profile="investor-pulse"))
+        self.assertIn("ai_chip_supply_chain", m2["lexicon_matched_concepts"])
+        self.assertTrue(any("ascend" in t.lower() for t in i2.facets[0].terms_en))
+
+    def test_69_cli_profiles_and_diff_subcommands_roundtrip(self) -> None:
+        env_vars = {
+            "OMNIREACH_STATE_DIR": str(self.tmp_path / "p3_cli_state"),
+            "OMNIREACH_CACHE_DIR": str(self.tmp_path / "p3_cli_cache"),
+        }
+        with patch.dict(os.environ, env_vars):
+            b1 = io.StringIO()
+            with redirect_stdout(b1):
+                rc1 = cli_main(["profiles", "-f", "json"])
+            self.assertEqual(rc1, 0)
+            profs = json.loads(b1.getvalue())
+            self.assertEqual({p["id"] for p in profs}, {"creator-topic", "investor-pulse", "product-intel", "tech-radar"})
+
+            st = StateStore()
+            st.save_run("r_a", "tech-radar", {"raw_query": "mcp"}, {"run_id": "r_a", "request": {"raw_query": "mcp"}, "coverage_ledger": {}, "assessment": {"conclusion_status": "supported"}, "items": []})
+            st.save_run("r_b", "tech-radar", {"raw_query": "mcp"}, {"run_id": "r_b", "request": {"raw_query": "mcp"}, "coverage_ledger": {}, "assessment": {"conclusion_status": "supported"}, "items": []})
+            b2 = io.StringIO()
+            with redirect_stdout(b2):
+                rc2 = cli_main(["diff", "r_a", "r_b", "-f", "json"])
+            self.assertEqual(rc2, 0)
+            self.assertEqual(json.loads(b2.getvalue())["before_run_id"], "r_a")
+
+    def test_70_cli_discussions_subcommand_json_and_md_output(self) -> None:
+        env_vars = {
+            "OMNIREACH_STATE_DIR": str(self.tmp_path / "p3_disc_state"),
+            "OMNIREACH_CACHE_DIR": str(self.tmp_path / "p3_disc_cache"),
+        }
+        with patch.dict(os.environ, env_vars):
+            st = StateStore()
+            st.save_run(
+                "r_d1",
+                "product-intel",
+                {"raw_query": "mcp"},
+                {
+                    "run_id": "r_d1",
+                    "request": {"raw_query": "mcp"},
+                    "coverage_ledger": {},
+                    "assessment": {"conclusion_status": "supported"},
+                    "items": [
+                        {
+                            "platform": "web_global",
+                            "title": "Demo",
+                            "canonical_url": "https://example.com/demo",
+                            "top_comments": [{"text": "Too expensive pricing limit bug!", "likes": 18, "author": "tester"}],
+                        }
+                    ],
+                },
+            )
+            bj = io.StringIO()
+            with redirect_stdout(bj):
+                rcj = cli_main(["discussions", "--run", "r_d1", "--no-browser", "-f", "json"])
+            self.assertEqual(rcj, 0)
+            data = json.loads(bj.getvalue())
+            self.assertEqual(data["evidence_grade"], "raw_comments")
+            self.assertEqual(data["raw_comments_count"], 1)
+
+            bm = io.StringIO()
+            with redirect_stdout(bm):
+                rcm = cli_main(["discussions", "--run", "r_d1", "--no-browser", "-f", "md"])
+            self.assertEqual(rcm, 0)
+            self.assertIn("痛点与需求聚类排行", bm.getvalue())
+
 
 def asdict_entry(platform: str, required: bool, status: str, valid_items: int) -> dict:
     return {

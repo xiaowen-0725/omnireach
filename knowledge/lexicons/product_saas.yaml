@@ -1,0 +1,53 @@
+domain: product_saas
+version: "3.0"
+concepts:
+  - id: ai_coding_ide_competition
+    triggers:
+      - cursor
+      - windsurf
+      - trae
+      - kiro
+      - ai编程
+      - ai ide
+    relations:
+      CROSS_LANG:
+        - "Cursor vs Claude Code developer review"
+        - "AI coding IDE pricing limits comparison"
+      ALIAS:
+        - AI代码编辑器对比
+        - 编程助手平替
+      PAIN:
+        - 额度消耗太快
+        - 上下文丢代码
+        - 订阅费太贵值不值
+      ENTITY:
+        - Cursor
+        - Claude Code
+        - Codex CLI
+        - Windsurf
+      NEGATIVE:
+        - 免费激活码
+        - 破解补丁
+
+  - id: saas_pricing_and_churn
+    triggers:
+      - 定价
+      - 收费模式
+      - 订阅制
+      - 竞品分析
+      - 用户吐槽
+    relations:
+      CROSS_LANG:
+        - "SaaS pricing backlash user complaints"
+        - "open source alternative migration review"
+      ALIAS:
+        - 竞品差评拆解
+        - 付费转化痛点
+      PAIN:
+        - 涨价劝退用户
+        - 免费版阉割严重
+        - 导出数据太难
+      ENTITY:
+        - Linear
+        - Notion
+        - Figma

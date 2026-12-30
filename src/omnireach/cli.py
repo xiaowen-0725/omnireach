@@ -208,6 +208,25 @@ def build_parser() -> argparse.ArgumentParser:
     w_chk.add_argument("--id", dest="watch_id", default=None, help="Optional single watch_id to check")
     w_chk.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
 
+    # 10. discussions: raw comment & issue pain-point mining + deterministic clustering (`read_discussions`)
+    s_disc = sub.add_parser("discussions", help="Mine & cluster raw comments/issues for pain points, pricing friction & questions")
+    s_disc.add_argument("--run", dest="run_id", default=None, help="Mine top discussable items from a stored run_id")
+    s_disc.add_argument("--url", action="append", default=[], help="Direct URL(s) to fetch raw discussions from (bilibili/hn/v2ex/github/opencli)")
+    s_disc.add_argument("--top", type=int, default=5, help="Top N discussable items to fetch when using --run (default: 5)")
+    s_disc.add_argument("--limit", type=int, default=20, help="Max raw comments/issues per URL (default: 20)")
+    s_disc.add_argument("--no-browser", action="store_true", help="Skip OpenCLI browser-bridged comment fetchers")
+    s_disc.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
+    # 11. diff: cross-time snapshot diff between two runs (`snapshot_diff`)
+    s_diff = sub.add_parser("diff", help="Compare two saved runs to track new origins, metric spikes & assessment shifts")
+    s_diff.add_argument("before_run_id", help="Earlier baseline Run ID")
+    s_diff.add_argument("after_run_id", help="Later comparison Run ID")
+    s_diff.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
+    # 12. profiles: inspect all cross-industry research profile lenses (read-only)
+    s_prof = sub.add_parser("profiles", help="List available cross-industry research profile lenses and their coverage contracts")
+    s_prof.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="md")
+
     return p
 
 
@@ -424,6 +443,117 @@ def main(argv: list[str] | None = None) -> int:
                         ratio_s = f" ({ev['ratio']}x)" if ev.get("ratio") is not None else ""
                         print(f"- {badges} **{ev['title']}** ｜ `{ev['metric_name']}={ev['metric_value']}{ratio_s}` ｜ {ev['url']}")
             return 0
+
+    if args.cmd == "profiles":
+        profs = sorted(kb.profiles.values(), key=lambda x: str(x.get("id") or ""))
+        if args.format == "json":
+            print(json.dumps(profs, ensure_ascii=False, indent=2))
+        elif args.format == "yaml":
+            print(dumps_yaml(profs))
+        else:
+            print(f"# OmniReach 跨行业调研场景透镜 ({len(profs)} 套)")
+            for pr in profs:
+                req_p = ",".join(pr.get("required_platforms") or [])
+                roles = ",".join(pr.get("required_roles") or [])
+                thr = float(pr.get("min_required_coverage_ratio", 0.8)) * 100
+                print(f"- **`{pr.get('id')}`** ({pr.get('display_name', '')}): {pr.get('description', '')}")
+                print(f"  - 必查分母: `{req_p}` (门禁 `{thr:.0f}%`) ｜ 核心证据角色: `{roles}`")
+        return 0
+
+    if args.cmd == "discussions":
+        from omnireach.discussions import (
+            RawDiscussionEntry,
+            analyze_run_discussions,
+            cluster_discussions,
+            fetch_url_discussions,
+        )
+
+        if not args.run_id and not args.url:
+            print("Provide --run <run_id> or at least one --url <url>", file=sys.stderr)
+            return 2
+
+        if args.run_id:
+            rep = analyze_run_discussions(
+                run_id=args.run_id,
+                state=state,
+                http=engine.http,
+                top_n=args.top,
+                limit_per_item=args.limit,
+                no_browser=args.no_browser,
+            )
+            if rep is None:
+                print(f"Run ID '{args.run_id}' not found in {state.db_path}", file=sys.stderr)
+                return 2
+        else:
+            opencli_ok = False if args.no_browser else probe_opencli_bridge()[0]
+            all_entries: list[RawDiscussionEntry] = []
+            src_summary: list[dict[str, Any]] = []
+            for u in args.url:
+                fetched, st_note = fetch_url_discussions(u, engine.http, opencli_online=opencli_ok, limit=args.limit)
+                all_entries.extend(fetched)
+                src_summary.append({"url": u, "fetched_count": len(fetched), "status": st_note})
+            rep = cluster_discussions(all_entries, source_summary=src_summary)
+
+        if args.format == "json":
+            print(json.dumps(rep, ensure_ascii=False, indent=2))
+        elif args.format == "yaml":
+            print(dumps_yaml(rep))
+        else:
+            print(f"# OmniReach 评论痛点与追问聚类报告 (`{rep.get('evidence_grade')}`)")
+            print(
+                f"- **原始评论/议题样本**: `{rep['raw_comments_count']}` 条 ｜ **独立发声作者**: `{rep['distinct_authors']}` 人 ｜ **追问占比**: `{rep['question_ratio']*100:.1f}%` (`{rep['question_count']}` 条)"
+            )
+            for sig in rep.get("actionable_signals") or []:
+                print(f"  - 🎯 {sig}")
+            if rep.get("recurring_terms"):
+                terms_s = ", ".join(f"{t['term']}({t['doc_freq']})" for t in rep["recurring_terms"][:10])
+                print(f"- **高频痛点热词**: {terms_s}")
+            print("\n## 痛点与需求聚类排行")
+            for cl in rep.get("clusters") or []:
+                print(
+                    f"### {cl['label']} — `{cl['count']}` 条 (`{cl['share']*100:.1f}%`, 热度分 `{cl['cluster_score']}`, 累计互动 `{cl['total_likes']}`)"
+                )
+                for q in cl.get("representative_quotes") or []:
+                    lk = f"👍{q['likes']}" if q.get("likes") is not None else "💬"
+                    print(f"- [{q['platform']}] {lk} `@{q.get('author') or 'anon'}`: {q['text']} ([来源]({q['source_url']}))")
+        return 0
+
+    if args.cmd == "diff":
+        from omnireach.snapshot_diff import diff_runs
+
+        drep = diff_runs(args.before_run_id, args.after_run_id, state)
+        if not drep:
+            print(f"Could not load both run IDs ('{args.before_run_id}', '{args.after_run_id}') from {state.db_path}", file=sys.stderr)
+            return 2
+        if args.format == "json":
+            print(json.dumps(drep, ensure_ascii=False, indent=2))
+        elif args.format == "yaml":
+            print(dumps_yaml(drep))
+        else:
+            print(f"# OmniReach 跨时间快照对比报告 (`{drep['before_run_id']}` ➔ `{drep['after_run_id']}`)")
+            for b in drep.get("summary_bullets") or []:
+                print(f"- {b}")
+            ad = drep.get("assessment_delta") or {}
+            print(
+                f"- **评估向量变化**: 需求 `{ad.get('demand_strength_delta'):+.3f}` · 供给 `{ad.get('supply_density_delta'):+.3f}` · 趋势 `{ad.get('trend_strength_delta'):+.3f}` · 必查覆盖率 `{ad.get('required_coverage_ratio_delta'):+.3f}`"
+            )
+            if drep.get("metric_movers"):
+                print("\n## 热度/星数显著跃升条目")
+                for mv in drep["metric_movers"][:8]:
+                    chg_str = ", ".join(
+                        f"{k}: {v['before']}→{v['after']} ({v['pct_change']:+.1f}%)"
+                        for k, v in (mv.get("metric_changes") or {}).items()
+                    )
+                    print(f"- **[{mv['platform']}] {mv['title']}** — `{chg_str}` ｜ {mv['canonical_url']}")
+            if drep.get("new_origins"):
+                print(f"\n## 新增独立出处 ({len(drep['new_origins'])} 条)")
+                for nw in drep["new_origins"][:10]:
+                    print(f"- 🆕 **[{nw['platform']}] {nw['title']}** ｜ {nw['canonical_url']}")
+            if drep.get("coverage_changes"):
+                print("\n## 渠道覆盖状态变化")
+                for cc in drep["coverage_changes"]:
+                    print(f"- `{cc['platform']}`: `{cc['before_status']}`({cc['before_items']}) ➔ `{cc['after_status']}`({cc['after_items']})")
+        return 0
 
     if args.cmd == "hot":
         plats = [x.strip() for x in args.platforms.split(",") if x.strip()]

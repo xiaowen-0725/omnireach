@@ -1,11 +1,13 @@
 id: investor-pulse
-display_name: "投研交叉核验与热点追踪"
-description: "强调独立原始出处去重、多源交叉核验与正反观点平衡。"
+display_name: "投研交叉核验与正反风险追踪"
+description: "强调独立原始出处去重、多源交叉核验与正反观点平衡（自动触发风险/估值质疑 COUNTER 切面）。"
 default_platforms:
   - aihot
   - x
   - hn
   - github
+  - reddit
+  - youtube
   - wechat_mp
   - web_global
 required_platforms:
@@ -17,6 +19,19 @@ required_roles:
   - discovery
   - corroboration
   - counter
+counter_suffix_zh:
+  - 风险
+  - 质疑
+  - 估值泡沫
+counter_suffix_en:
+  - risk
+  - valuation
+  - controversy
+counter_platforms:
+  - hn
+  - reddit
+  - x
+  - wechat_mp
 min_required_coverage_ratio: 0.8
 sampling_budget:
   max_browser_actions: 10
