@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from omnireach.adapters.common import build_evidence_item, run_cli_json
+from omnireach.adapters.common import build_evidence_item, run_cli_json, sanitize_cli_query
 from omnireach.hygiene import decode_douyin_id_timestamp, inspect_raw_for_false_200
 from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem
 from omnireach.runtime import AdapterResponse, ExecutionContext
@@ -11,7 +11,7 @@ from omnireach.runtime import AdapterResponse, ExecutionContext
 
 def run_opencli_bridge_douyin(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     limit = min(20, int(route.params.get("limit") or 15))
-    cmd = ["opencli", "douyin", "search", route.compiled_query, "-f", "json"]
+    cmd = ["opencli", "douyin", "search", sanitize_cli_query(route.compiled_query), "-f", "json"]
     code, raw, parsed = run_cli_json(cmd, timeout=24.0)
 
     gate_st, gate_msg = inspect_raw_for_false_200(raw)

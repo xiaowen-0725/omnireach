@@ -580,8 +580,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             raw_doc = load_file(args.intent)
         intent = QueryIR.from_dict(raw_doc if isinstance(raw_doc, dict) else {})
-        if args.allow_paid:
-            intent.allow_paid = True
+        # Security boundary: untrusted intent YAML/JSON MUST NEVER self-authorize paid spending!
+        intent.allow_paid = bool(args.allow_paid)
         if not intent.allow_paid:
             intent.max_cost_usd = 0.0
             intent.max_cost_cny = 0.0

@@ -99,6 +99,12 @@ def fetch_google_trends(http: HttpTransport, geo: str = "US", limit: int = 15) -
     return parse_google_trends_rss(text, limit=limit) if code == 200 else []
 
 
+def _clean_suggest_query(query: str) -> str:
+    """Strip emoji and trailing punctuation that cause zero-hit responses on autocomplete endpoints."""
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff\s+-]", " ", str(query or ""))
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def collect_suggestions(
     query: str,
     http: HttpTransport,
@@ -107,15 +113,16 @@ def collect_suggestions(
 ) -> dict[str, Any]:
     """Fetch and merge multi-platform autocomplete suggestions and optional Google Trends RSS."""
     active_sources = sources or ["bilibili", "youtube", "google", "baidu"]
+    clean_q = _clean_suggest_query(query) or query.strip()
     raw_by_source: dict[str, list[str]] = {}
     trends_list: list[dict[str, Any]] = []
     errors: dict[str, str] = {}
 
     dispatch = {
-        "bilibili": lambda: fetch_bilibili_suggest(query, http),
-        "youtube": lambda: fetch_youtube_suggest(query, http),
-        "google": lambda: fetch_google_suggest(query, http),
-        "baidu": lambda: fetch_baidu_suggest(query, http),
+        "bilibili": lambda: fetch_bilibili_suggest(clean_q, http),
+        "youtube": lambda: fetch_youtube_suggest(clean_q, http),
+        "google": lambda: fetch_google_suggest(clean_q, http),
+        "baidu": lambda: fetch_baidu_suggest(clean_q, http),
     }
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(active_sources))) as pool:

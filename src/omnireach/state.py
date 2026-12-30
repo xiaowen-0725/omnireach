@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import time
@@ -348,9 +349,14 @@ class StateStore:
         """Compute estimated cost supporting per_call, per_item, and per_duration_10s (e.g. GUAIKEI video OCR/ASR)."""
         currency = str(cost_model.get("currency") or "USD").upper()
         unit = str(cost_model.get("unit") or "per_call")
-        price = float(cost_model.get("unit_price") or 0.0)
+        price_raw = cost_model.get("unit_price")
+        try:
+            price = float(price_raw if price_raw is not None else 0.0)
+        except (ValueError, TypeError):
+            return currency, float("nan")
+        if not math.isfinite(price) or price < 0.0:
+            return currency, float("nan")
         if unit == "per_duration_10s":
-            # Conservative 5-minute fallback when video length is unknown prior to call
             secs = duration_sec if (duration_sec and duration_sec > 0) else int(cost_model.get("default_duration_sec", 300))
             blocks = max(1, (secs + 9) // 10)
             return currency, round(blocks * price, 6)
@@ -384,6 +390,8 @@ class StateStore:
         free_cap_calls = quota_policy.get("free_cap_calls")
         free_cap_amount = quota_policy.get("free_cap_amount")
         currency, est_cost = self.estimate_operation_cost(cost_model, duration_sec=duration_sec)
+        if not math.isfinite(est_cost) or est_cost < 0.0:
+            return False, "invalid_cost_model_negative_or_non_finite", None
         idem_key = hashlib.sha256(f"{run_id}:{provider_id}:{logical_op_fingerprint}".encode("utf-8")).hexdigest()[:32]
         now = _utc_now_ts()
 
@@ -416,7 +424,7 @@ class StateStore:
                     (run_id, currency),
                 ).fetchone()["s"]
                 ceiling = max_run_cost_cny if currency == "CNY" else max_run_cost_usd
-                if ceiling <= 0 or (float(run_spent) + est_cost > ceiling):
+                if not math.isfinite(ceiling) or ceiling <= 0.0 or (float(run_spent) + est_cost > ceiling):
                     return False, f"exceeds_max_cost_{currency.lower()} (est={est_cost}, ceiling={ceiling})", None
 
             res_id = f"res_{uuid.uuid4().hex[:16]}"

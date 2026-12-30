@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from omnireach.adapters.common import build_evidence_item, extract_json_payload, run_cli_json
+from omnireach.adapters.common import build_evidence_item, extract_json_payload, run_cli_json, sanitize_cli_query
 from omnireach.hygiene import inspect_raw_for_false_200
 from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem, EvidenceRole, Observation
 from omnireach.runtime import AdapterResponse, ExecutionContext
@@ -182,7 +182,7 @@ def run_opencli_public_reddit(route: CompiledRoute, ctx: ExecutionContext) -> Ad
 
 def run_opencli_bridge_reddit(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     return _generic_opencli_social(
-        ["opencli", "reddit", "search", route.compiled_query, "-f", "json"],
+        ["opencli", "reddit", "search", sanitize_cli_query(route.compiled_query), "-f", "json"],
         platform="reddit",
         limit=int(route.params.get("limit") or 15),
     )
@@ -190,12 +190,13 @@ def run_opencli_bridge_reddit(route: CompiledRoute, ctx: ExecutionContext) -> Ad
 
 def run_opencli_bridge_zhihu(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     op = str(route.params.get("operation") or "search_content")
-    cmd = ["opencli", "zhihu", "hot", "-f", "json"] if op == "hot_rankings" else ["opencli", "zhihu", "search", route.compiled_query, "-f", "json"]
+    safe_q = sanitize_cli_query(route.compiled_query)
+    cmd = ["opencli", "zhihu", "hot", "-f", "json"] if op == "hot_rankings" else ["opencli", "zhihu", "search", safe_q, "-f", "json"]
     return _generic_opencli_social(
         cmd,
         platform="zhihu",
         limit=int(route.params.get("limit") or 15),
-        filter_keyword="" if op == "hot_rankings" else route.compiled_query,
+        filter_keyword="" if op == "hot_rankings" else safe_q,
         operation=op,
         obs_label_prefix="知乎热榜" if op == "hot_rankings" else None,
     )
@@ -203,12 +204,13 @@ def run_opencli_bridge_zhihu(route: CompiledRoute, ctx: ExecutionContext) -> Ada
 
 def run_opencli_bridge_weibo(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     op = str(route.params.get("operation") or "search_content")
-    cmd = ["opencli", "weibo", "hot", "-f", "json"] if (op == "hot_rankings" or route.endpoint_id == "weibo_hot") else ["opencli", "weibo", "search", route.compiled_query, "-f", "json"]
+    safe_q = sanitize_cli_query(route.compiled_query)
+    cmd = ["opencli", "weibo", "hot", "-f", "json"] if (op == "hot_rankings" or route.endpoint_id == "weibo_hot") else ["opencli", "weibo", "search", safe_q, "-f", "json"]
     return _generic_opencli_social(
         cmd,
         platform="weibo",
         limit=int(route.params.get("limit") or 15),
-        filter_keyword="" if op == "hot_rankings" else route.compiled_query,
+        filter_keyword="" if op == "hot_rankings" else safe_q,
         operation=op,
         obs_label_prefix="微博热搜" if op == "hot_rankings" else None,
     )
@@ -216,7 +218,7 @@ def run_opencli_bridge_weibo(route: CompiledRoute, ctx: ExecutionContext) -> Ada
 
 def run_opencli_bridge_xiaoyuzhou(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     return _generic_opencli_social(
-        ["opencli", "xiaoyuzhou", "podcast", route.compiled_query, "-f", "json"],
+        ["opencli", "xiaoyuzhou", "podcast", sanitize_cli_query(route.compiled_query), "-f", "json"],
         platform="xiaoyuzhou",
         limit=int(route.params.get("limit") or 10),
         default_role=EvidenceRole.MATERIAL,

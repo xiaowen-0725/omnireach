@@ -3,8 +3,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 from typing import Any
+
+
+def sanitize_cli_query(raw_query: str) -> str:
+    """Prevent subprocess argument/flag injection when passing untrusted queries to local CLIs."""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(raw_query or "")).strip()
+    if not cleaned:
+        return ""
+    # Strip leading dashes from the query string so CLIs never interpret it as an option flag
+    cleaned = cleaned.lstrip("-").strip()
+    # Also neutralize any `--flag` tokens inside positional queries
+    tokens = [tok.lstrip("-") if tok.startswith("--") else tok for tok in cleaned.split()]
+    return " ".join(t for t in tokens if t).strip()
 
 from omnireach.hygiene import (
     canonicalize_url,

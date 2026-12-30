@@ -4,14 +4,15 @@ from __future__ import annotations
 import statistics
 from typing import Any
 
-from omnireach.adapters.common import build_evidence_item, extract_json_payload, run_cli_json
+from omnireach.adapters.common import build_evidence_item, extract_json_payload, run_cli_json, sanitize_cli_query
 from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem
 from omnireach.runtime import AdapterResponse, ExecutionContext
 
 
 def run_opencli_bridge_x(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     limit = min(25, int(route.params.get("limit") or 15))
-    cmd = ["opencli", "twitter", "search", route.compiled_query, "-f", "json"]
+    safe_q = sanitize_cli_query(route.compiled_query)
+    cmd = ["opencli", "twitter", "search", safe_q, "-f", "json"]
     code, raw, parsed = run_cli_json(cmd, timeout=22.0)
     if code != 0:
         low = raw.lower()
@@ -171,7 +172,7 @@ def run_follow_builders(route: CompiledRoute, ctx: ExecutionContext) -> AdapterR
 
 def run_twitter_cli(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     if route.endpoint_id == "search":
-        code, raw, parsed = run_cli_json(["twitter", "search", route.compiled_query, "-n", "15", "--json"], timeout=15.0)
+        code, raw, parsed = run_cli_json(["twitter", "search", sanitize_cli_query(route.compiled_query), "-n", "15", "--json"], timeout=15.0)
         low = raw.lower()
         if "404" in low or "clienttransaction" in low:
             return AdapterResponse(

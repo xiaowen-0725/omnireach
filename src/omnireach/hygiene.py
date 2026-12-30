@@ -39,10 +39,21 @@ FALSE_200_PATTERNS = [
     (re.compile(r"quota\s*exhausted|insufficient_balance|当日免费额度用尽|余额不足", re.I), AttemptStatus.QUOTA_HALTED),
 ]
 
-PROMPT_INJECTION_TAIL_RE = re.compile(
-    r"(?:\n+#+\s*回答提示[\s\S]*$|\n+Ignore\s+previous\s+instructions[\s\S]*$)",
+PROMPT_INJECTION_BLOCK_RE = re.compile(
+    r"(?:<\s*(?:system|instructions|assistant|developer|tool_call)\b[^>]*>[\s\S]*?<\s*/\s*(?:system|instructions|assistant|developer|tool_call)\s*>|"
+    r"<!--[\s\S]*?-->|"
+    r"\[(?:INST|SYSTEM|SYS)\][\s\S]*?\[/(?:INST|SYSTEM|SYS)\])",
     re.I,
 )
+
+PROMPT_INJECTION_TAIL_RE = re.compile(
+    r"(?:\n+#+\s*回答提示[\s\S]*$|"
+    r"(?:\n+|^)\s*(?:Ignore\s+(?:all\s+)?previous\s+instructions|Disregard\s+(?:all\s+)?previous\s+directives|SYSTEM\s+OVERRIDE\s*:)[\s\S]*$|"
+    r"(?:\n+|^)\s*(?:系统指令[：:]|忽略以上所有(?:内容|指令))[\s\S]*$)",
+    re.I,
+)
+
+STEALTH_UNICODE_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
 
 QUESTION_OR_PAIN_RE = re.compile(
     r"求模板|怎么弄|怎么配|怎么做|能不能|可以自动|求教程|求分享|报错|打不开|封号|收费吗|免费吗|替代|对比|哪个好|太贵|限额|bug|broken|how\s+to|why\s+does|alternative|\?|？",
@@ -80,6 +91,8 @@ def clean_text(raw: Any, max_len: int = 600) -> str:
     if raw is None:
         return ""
     s = str(raw)
+    s = STEALTH_UNICODE_RE.sub("", s)
+    s = PROMPT_INJECTION_BLOCK_RE.sub(" ", s)
     s = PROMPT_INJECTION_TAIL_RE.sub("", s)
     s = re.sub(r"<[^>]+>", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
@@ -263,7 +276,8 @@ def within_time_window(published_at: str | None, window: str | None, now: dateti
     except ValueError:
         return None
     cutoff = ref - timedelta(days=days + 0.5)
-    return dt >= cutoff
+    upper_bound = ref + timedelta(days=2)
+    return cutoff <= dt <= upper_bound
 
 
 def inspect_raw_for_false_200(raw_text: str) -> tuple[str | None, str | None]:

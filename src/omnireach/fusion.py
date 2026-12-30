@@ -135,6 +135,8 @@ class EvidenceFusionEngine:
     def _merge_provenance(self, items: list[EvidenceItem]) -> list[EvidenceItem]:
         by_origin: dict[str, EvidenceItem] = {}
         ordered: list[EvidenceItem] = []
+        # Bounded recent same-platform index with precomputed n-gram sets for O(1) amortized dedup
+        recent_by_plat: dict[str, list[tuple[EvidenceItem, set[str]]]] = {}
 
         for it in items:
             if not it.origin_id:
@@ -145,25 +147,38 @@ class EvidenceFusionEngine:
                     it.actor_id = f"{it.platform}:{str(actor_raw).strip().lower()}"
 
             target: EvidenceItem | None = by_origin.get(it.origin_id) if it.origin_id else None
+            it_ngrams: set[str] | None = None
             if target is None and it.title:
-                # Near-duplicate merge within same platform & same actor for tracking-variant URLs
+                it_ngrams = _char_ngrams(it.title)
+                it_len = len(it_ngrams)
                 has_native_id = bool(it.origin_id and not it.origin_id.startswith("url:"))
-                for existing in ordered:
-                    if existing.platform != it.platform:
-                        continue
-                    if existing.actor_id and it.actor_id and existing.actor_id != it.actor_id:
-                        continue
-                    ex_has_native = bool(existing.origin_id and not existing.origin_id.startswith("url:"))
-                    if has_native_id and ex_has_native and existing.origin_id != it.origin_id:
-                        continue
-                    if title_jaccard(existing.title, it.title) >= 0.88:
-                        target = existing
-                        break
+                if it_len > 0:
+                    for existing, ex_ngrams in recent_by_plat.get(it.platform, ())[-150:]:
+                        if existing.actor_id and it.actor_id and existing.actor_id != it.actor_id:
+                            continue
+                        ex_has_native = bool(existing.origin_id and not existing.origin_id.startswith("url:"))
+                        if has_native_id and ex_has_native and existing.origin_id != it.origin_id:
+                            continue
+                        ex_len = len(ex_ngrams)
+                        if ex_len == 0:
+                            continue
+                        # Exact upper-bound length filter: Jaccard(A,B) <= min(|A|,|B|) / max(|A|,|B|)
+                        lo, hi = (it_len, ex_len) if it_len <= ex_len else (ex_len, it_len)
+                        if lo < 0.88 * hi:
+                            continue
+                        inter = len(it_ngrams & ex_ngrams)
+                        if inter / float(it_len + ex_len - inter) >= 0.88:
+                            target = existing
+                            break
 
             if target is None:
                 if it.origin_id:
                     by_origin[it.origin_id] = it
                 ordered.append(it)
+                if it.title:
+                    if it_ngrams is None:
+                        it_ngrams = _char_ngrams(it.title)
+                    recent_by_plat.setdefault(it.platform, []).append((it, it_ngrams))
             else:
                 self._enrich_into(target, it)
         return ordered
@@ -406,19 +421,40 @@ class EvidenceFusionEngine:
 
     @staticmethod
     def _apply_token_budget(items: list[EvidenceItem], token_budget: int) -> tuple[list[EvidenceItem], int]:
-        # Rough conservative token estimate: ~1 token per 2.2 chars mixed CJK/ASCII
+        # Strict token budget guard (~1 token per 2.2 chars mixed CJK/ASCII); dynamically trims bulky bodies
+        effective_budget = max(500, int(token_budget))
         used_tokens = 250  # envelope header overhead
         kept: list[EvidenceItem] = []
         for idx, it in enumerate(items):
             if idx >= 12:
-                # Fold tail items to compact source-preserving citations
                 it.body = None
                 it.excerpt = it.excerpt[:100]
                 it.top_comments = it.top_comments[:1]
-            item_chars = len(it.title) + len(it.excerpt) + len(it.body or "") + sum(len(c.text) for c in it.top_comments) + 120
-            item_toks = max(25, int(item_chars / 2.2))
-            if used_tokens + item_toks > token_budget and len(kept) >= 5:
-                break
+
+            def _calc_tokens(item: EvidenceItem) -> int:
+                chars = (
+                    len(item.title)
+                    + len(item.excerpt)
+                    + len(item.body or "")
+                    + sum(len(c.text) for c in item.top_comments)
+                    + 120
+                )
+                return max(25, int(chars / 2.2))
+
+            item_toks = _calc_tokens(it)
+            # If a single item's body overflows the remaining budget, shed body/comments first
+            if used_tokens + item_toks > effective_budget:
+                it.body = None
+                it.excerpt = it.excerpt[:180]
+                it.top_comments = it.top_comments[:1]
+                item_toks = _calc_tokens(it)
+            if used_tokens + item_toks > effective_budget:
+                if len(kept) >= 1:
+                    break
+                # Always keep at least 1 ultra-compact item within budget
+                it.excerpt = it.excerpt[:80]
+                it.top_comments = []
+                item_toks = min(_calc_tokens(it), max(25, effective_budget - used_tokens))
             used_tokens += item_toks
             kept.append(it)
         return kept, used_tokens

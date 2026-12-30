@@ -2,7 +2,38 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import math
 from typing import Any
+
+
+def _safe_int(val: Any, default: int | None, min_v: int | None = None, max_v: int | None = None) -> int | None:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        num = int(val)
+    except (ValueError, TypeError):
+        return default
+    if min_v is not None and num < min_v:
+        num = min_v
+    if max_v is not None and num > max_v:
+        num = max_v
+    return num
+
+
+def _safe_float(val: Any, default: float = 0.0, min_v: float = 0.0, max_v: float = 1000.0) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        num = float(val)
+    except (ValueError, TypeError):
+        return default
+    if not math.isfinite(num):
+        return default
+    if num < min_v:
+        return min_v
+    if num > max_v:
+        return max_v
+    return num
 
 
 class EvidenceRole:
@@ -116,15 +147,15 @@ class QueryIR:
         cov = data.get("coverage") or {}
         constraints = QueryConstraints(
             published_within=rc.get("published_within", "7d"),
-            min_likes=rc.get("min_likes"),
-            min_reads=rc.get("min_reads"),
-            min_stars=rc.get("min_stars"),
-            min_play=rc.get("min_play"),
+            min_likes=_safe_int(rc.get("min_likes"), None, min_v=0),
+            min_reads=_safe_int(rc.get("min_reads"), None, min_v=0),
+            min_stars=_safe_int(rc.get("min_stars"), None, min_v=0),
+            min_play=_safe_int(rc.get("min_play"), None, min_v=0),
             exclude_replies=bool(rc.get("exclude_replies", True)),
             exclude_topics=list(rc.get("exclude_topics") or []),
             languages=list(rc.get("languages") or cov.get("languages") or []),
             sort=str(rc.get("sort") or "popular"),
-            limit_per_platform=int(rc.get("limit_per_platform") or 15),
+            limit_per_platform=_safe_int(rc.get("limit_per_platform"), 15, min_v=1, max_v=50) or 15,
         )
         raw_q = str(data.get("raw_query") or data.get("objective") or "")
         if not raw_q and facets:
@@ -144,14 +175,14 @@ class QueryIR:
             depth=str(data.get("depth") or "standard"),
             commercial=bool(data.get("commercial", False)),
             allow_paid=bool(data.get("allow_paid", False)),
-            max_cost_usd=float(data.get("max_cost_usd") or 0.0),
-            max_cost_cny=float(data.get("max_cost_cny") or 0.0),
+            max_cost_usd=_safe_float(data.get("max_cost_usd"), 0.0, min_v=0.0, max_v=500.0),
+            max_cost_cny=_safe_float(data.get("max_cost_cny"), 0.0, min_v=0.0, max_v=3000.0),
             no_browser=bool(data.get("no_browser", False)),
             wake_browser=bool(data.get("wake_browser", False)),
-            rotate_words=int(data.get("rotate_words", 5)),
+            rotate_words=_safe_int(data.get("rotate_words"), 5, min_v=1, max_v=20) or 5,
             expand_round2=bool(data.get("expand_round2", False)),
-            token_budget=int(data.get("token_budget", 6000)),
-            intent_version=int(data.get("intent_version", 1)),
+            token_budget=_safe_int(data.get("token_budget"), 6000, min_v=500, max_v=50000) or 6000,
+            intent_version=_safe_int(data.get("intent_version"), 1, min_v=1) or 1,
         )
 
 

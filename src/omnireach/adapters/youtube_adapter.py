@@ -6,7 +6,7 @@ import subprocess
 from typing import Any
 from urllib.parse import quote_plus
 
-from omnireach.adapters.common import build_evidence_item, run_cli_json
+from omnireach.adapters.common import build_evidence_item, run_cli_json, sanitize_cli_query
 from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem
 from omnireach.runtime import AdapterResponse, ExecutionContext
 
@@ -115,7 +115,7 @@ def fetch_youtube_channel_videos(channel_handle: str, limit: int = 25) -> list[E
 
 def run_opencli_bridge_youtube(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     limit = min(20, int(route.params.get("limit") or 10))
-    code, raw, parsed = run_cli_json(["opencli", "youtube", "search", route.compiled_query, "-f", "json"], timeout=22.0)
+    code, raw, parsed = run_cli_json(["opencli", "youtube", "search", sanitize_cli_query(route.compiled_query), "-f", "json"], timeout=22.0)
     if code != 0:
         return AdapterResponse(raw_text=raw, error_status=AttemptStatus.PROTOCOL_BROKEN, error_detail=raw[:240])
     rows = parsed.get("data") if isinstance(parsed, dict) and isinstance(parsed.get("data"), list) else (parsed if isinstance(parsed, list) else None)

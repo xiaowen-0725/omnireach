@@ -3,19 +3,19 @@ from __future__ import annotations
 
 import re
 
-from omnireach.adapters.common import build_evidence_item, run_cli_json
+from omnireach.adapters.common import build_evidence_item, run_cli_json, sanitize_cli_query
 from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem, Observation
 from omnireach.runtime import AdapterResponse, ExecutionContext
 
 
 def _concise_gh_keyword(raw_term: str) -> str:
-    cleaned = re.sub(r'["\']', "", raw_term)
+    cleaned = sanitize_cli_query(re.sub(r'["\']', "", raw_term))
     cleaned = re.sub(r"\b(?:OR|AND)\b", " ", cleaned).strip()
     if not cleaned:
         return ""
     stop = {"workflow", "architecture", "generator", "automation"}
     toks = [t for t in cleaned.split() if t.lower() not in stop]
-    return " ".join((toks or cleaned.split())[:3])
+    return sanitize_cli_query(" ".join((toks or cleaned.split())[:3]))
 
 
 def run_gh_cli(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:

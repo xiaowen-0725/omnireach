@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import concurrent.futures
 import gzip
+import ipaddress
 import json
+import os
 import random
 import socket
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import zlib
@@ -47,10 +50,40 @@ class AdapterResponse:
 
 
 class HttpTransport:
-    """Zero-dependency HTTP client with mandatory gzip/deflate decompression and ETag 304 caching."""
+    """Zero-dependency HTTP client with mandatory SSRF/scheme guard, 5MB body cap, gzip/deflate, and ETag 304."""
+
+    MAX_RESPONSE_BYTES = 5 * 1024 * 1024  # 5 MB hard cap against memory/gzip bombs
 
     def __init__(self, state: StateStore):
         self.state = state
+
+    @staticmethod
+    def _validate_outbound_url(url: str) -> None:
+        parsed = urllib.parse.urlparse(url)
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in ("http", "https"):
+            raise ValueError(f"Blocked disallowed URL scheme: '{scheme}' (only http/https permitted)")
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            raise ValueError("Blocked URL with empty hostname")
+        # Always block cloud metadata hostnames and link-local ranges
+        if host in ("metadata.google.internal", "metadata", "169.254.169.254"):
+            raise ValueError(f"Blocked SSRF metadata target: '{host}'")
+        # Allow explicitly configured self-hosted DAILYHOT_BASE_URL host even if local
+        dailyhot_env = os.environ.get("DAILYHOT_BASE_URL", "").strip()
+        allowed_selfhost = urllib.parse.urlparse(dailyhot_env).hostname.lower() if dailyhot_env and urllib.parse.urlparse(dailyhot_env).hostname else None
+        if host == allowed_selfhost:
+            return
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_link_local or ip.is_loopback or ip.is_private or ip.is_reserved or ip.is_unspecified:
+                raise ValueError(f"Blocked SSRF private/link-local IP target: '{host}'")
+        except ValueError as exc:
+            if "Blocked SSRF" in str(exc):
+                raise
+            # Hostname (not IP literal): reject obvious localhost aliases
+            if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+                raise ValueError(f"Blocked SSRF loopback/local hostname: '{host}'")
 
     def get(
         self,
@@ -61,6 +94,7 @@ class HttpTransport:
         status_map: dict[str, str] | None = None,
     ) -> tuple[int, str, dict[str, str], int | None]:
         """Return (http_status, decoded_text, response_headers_lower, retry_after_sec)."""
+        self._validate_outbound_url(url)
         req_headers = {
             "User-Agent": "omnireach/0.3.0",
             "Accept": "application/json, text/markdown, text/plain, */*",
@@ -86,7 +120,7 @@ class HttpTransport:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 code = resp.getcode() or 200
                 resp_hdrs = {k.lower(): v for k, v in resp.headers.items()}
-                raw_bytes = self._decompress(resp.read(), resp_hdrs.get("content-encoding", ""))
+                raw_bytes = self._decompress(resp.read(self.MAX_RESPONSE_BYTES), resp_hdrs.get("content-encoding", ""))
                 if use_etag and code == 200:
                     etag = resp_hdrs.get("etag")
                     last_mod = resp_hdrs.get("last-modified")
@@ -117,6 +151,7 @@ class HttpTransport:
         headers: dict[str, str] | None = None,
         timeout: float = 20.0,
     ) -> tuple[int, str, dict[str, str], int | None]:
+        self._validate_outbound_url(url)
         req_headers = {
             "User-Agent": "omnireach/0.3.0",
             "Content-Type": "application/json",
@@ -131,7 +166,7 @@ class HttpTransport:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 code = resp.getcode() or 200
                 resp_hdrs = {k.lower(): v for k, v in resp.headers.items()}
-                raw_bytes = self._decompress(resp.read(), resp_hdrs.get("content-encoding", ""))
+                raw_bytes = self._decompress(resp.read(self.MAX_RESPONSE_BYTES), resp_hdrs.get("content-encoding", ""))
                 return code, raw_bytes.decode("utf-8", errors="replace"), resp_hdrs, None
         except urllib.error.HTTPError as e:
             try:
@@ -350,10 +385,11 @@ class OmniReachEngine:
         all_attempts: list[AttemptRecord] = []
         discovered_baselines: dict[str, tuple[float, int]] = {}
 
-        # Lane A: Parallel fast tracks with soft deadline
+        # Lane A: Parallel fast tracks with non-blocking soft deadline (shutdown wait=False avoids Slowloris stall!)
         if fast_tracks:
             soft_deadline = 22.0 if intent.depth == "thorough" else 15.0
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(fast_tracks))) as pool:
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(fast_tracks)))
+            try:
                 fut_map = {pool.submit(self._run_track_chain, chain, ctx): chain for chain in fast_tracks}
                 done, not_done = concurrent.futures.wait(fut_map.keys(), timeout=soft_deadline)
                 for fut in done:
@@ -395,6 +431,8 @@ class OmniReachEngine:
                             error_detail=f"Exceeded Lane-A soft deadline ({soft_deadline}s)",
                         )
                     )
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
 
         # Lane B: Paced serial browser tracks with phased discovery budget & per-site consecutive-fail stop
         browser_disc_cap = int(plan_meta["browser_budget"]["discovery"])
@@ -503,9 +541,10 @@ class OmniReachEngine:
                     if rr.lane == "fast":
                         r2_tracks.setdefault(rr.track_id, []).append(rr)
                 if r2_tracks:
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(r2_tracks))) as pool:
-                        fmap = {pool.submit(self._run_track_chain, ch, ctx): ch for ch in r2_tracks.values()}
-                        done2, _ = concurrent.futures.wait(fmap.keys(), timeout=12.0)
+                    pool2 = concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(r2_tracks)))
+                    try:
+                        fmap = {pool2.submit(self._run_track_chain, ch, ctx): ch for ch in r2_tracks.values()}
+                        done2, not_done2 = concurrent.futures.wait(fmap.keys(), timeout=12.0)
                         for fut in done2:
                             try:
                                 it2, att2, b2 = fut.result()
@@ -514,6 +553,10 @@ class OmniReachEngine:
                                 discovered_baselines.update(b2)
                             except Exception:
                                 pass
+                        for fut in not_done2:
+                            fut.cancel()
+                    finally:
+                        pool2.shutdown(wait=False, cancel_futures=True)
 
         for it in all_items:
             actor_raw = it.author.get("handle") or it.author.get("id") or it.author.get("name")

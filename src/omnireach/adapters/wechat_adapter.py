@@ -5,7 +5,7 @@ import os
 import xml.etree.ElementTree as ET
 from typing import Any
 
-from omnireach.adapters.common import build_evidence_item, run_cli_json
+from omnireach.adapters.common import build_evidence_item, run_cli_json, sanitize_cli_query
 from omnireach.hygiene import inspect_raw_for_false_200
 from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem
 from omnireach.runtime import AdapterResponse, ExecutionContext
@@ -55,7 +55,7 @@ def run_opencli_bridge_wechat(route: CompiledRoute, ctx: ExecutionContext) -> Ad
     limit = min(20, int(route.params.get("limit") or 15))
     rss_items = _scan_optional_wechat_rss(route, ctx)
 
-    cmd = ["opencli", "weixin", "search", route.compiled_query, "-f", "json"]
+    cmd = ["opencli", "weixin", "search", sanitize_cli_query(route.compiled_query), "-f", "json"]
     code, raw, parsed = run_cli_json(cmd, timeout=22.0)
 
     gate_st, gate_msg = inspect_raw_for_false_200(raw)

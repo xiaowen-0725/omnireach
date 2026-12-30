@@ -4,7 +4,7 @@ from __future__ import annotations
 import concurrent.futures
 from typing import Any
 
-from omnireach.adapters.common import build_evidence_item, extract_json_payload, run_cli_json
+from omnireach.adapters.common import build_evidence_item, extract_json_payload, run_cli_json, sanitize_cli_query
 from omnireach.hygiene import classify_comment
 from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem
 from omnireach.runtime import AdapterResponse, ExecutionContext
@@ -91,10 +91,13 @@ def _enrich_single_bvid(bvid: str, fetch_comments: bool, ctx: ExecutionContext) 
 
 def run_bili_cli(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     limit = min(20, int(route.params.get("limit") or 12))
+    safe_q = sanitize_cli_query(route.compiled_query)
+    if not safe_q:
+        return AdapterResponse(explicitly_empty=True)
     cmd = [
         "bili",
         "search",
-        route.compiled_query,
+        safe_q,
         "--type",
         "video",
         "-n",
