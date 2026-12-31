@@ -91,8 +91,9 @@ class EvidenceFusionEngine:
         # Layer 2A: Identity & Provenance Merge (by origin_id, then same-platform high title similarity)
         merged = self._merge_provenance(items)
 
-        # Layer 3A: GitHub clone/spam cluster integrity check BEFORE scoring
+        # Layer 3A: GitHub clone/spam cluster & social matrix-spam integrity checks BEFORE scoring
         self._detect_github_clone_clusters(merged)
+        self._detect_social_matrix_spam(merged)
 
         # Layer 1: Max-Variant RRF per distinct discovery index
         for it in merged:
@@ -272,6 +273,41 @@ class EvidenceFusionEngine:
             if (repo_norm and repo_name_counts[repo_norm] >= 2) or (len(desc_norm) >= 16 and desc_counts[desc_norm] >= 2):
                 it.integrity_flags.append("suspected_clone_cluster")
 
+    @staticmethod
+    def _detect_social_matrix_spam(items: list[EvidenceItem]) -> None:
+        """Flag coordinated copy-paste matrix spam & synthetic engagement anomalies on social feeds."""
+        social_plats = ("bilibili", "xiaohongshu", "douyin")
+        title_actors: dict[tuple[str, str], set[str]] = {}
+        for it in items:
+            if it.platform not in social_plats:
+                continue
+            norm_t = re.sub(r"[\s\W_]+", "", (it.title or "").lower())
+            if len(norm_t) >= 16:
+                actor_key = it.actor_id or str(it.author.get("name") or it.origin_id)
+                title_actors.setdefault((it.platform, norm_t), set()).add(actor_key)
+
+        for it in items:
+            if it.platform not in social_plats:
+                continue
+            norm_t = re.sub(r"[\s\W_]+", "", (it.title or "").lower())
+            if len(norm_t) >= 16 and len(title_actors.get((it.platform, norm_t), ())) >= 3:
+                if "suspected_matrix_spam" not in it.integrity_flags:
+                    it.integrity_flags.append("suspected_matrix_spam")
+            if it.platform == "bilibili":
+                views = it.metrics.get("views")
+                likes = it.metrics.get("likes")
+                saves = it.metrics.get("saves")
+                if (
+                    views is not None
+                    and views >= 100
+                    and likes is not None
+                    and saves is not None
+                    and (likes / float(views)) >= 0.55
+                    and (saves / float(views)) >= 0.55
+                ):
+                    if "suspected_engagement_anomaly" not in it.integrity_flags:
+                        it.integrity_flags.append("suspected_engagement_anomaly")
+
     def _calibrate_platform_signals(
         self,
         items: list[EvidenceItem],
@@ -318,6 +354,7 @@ class EvidenceFusionEngine:
                 for it in p_items:
                     age_b = compute_age_bucket(it.published_at, now=now)
                     likes = it.metrics.get("likes")
+                    fans = it.author.get("followers")
                     base_tuple = baselines.get(it.actor_id) if it.actor_id else None
                     if likes is not None and base_tuple is not None:
                         med, sample_n = base_tuple
@@ -327,6 +364,10 @@ class EvidenceFusionEngine:
                             b_qual = "high" if med >= 30 else ("medium" if med >= 10 else "low")
                             if med < 10:
                                 flags.append("low_baseline_median")
+                            if fans is not None and fans < 100:
+                                flags.append("low_follower_denominator")
+                            if age_b in ("90d", "evergreen"):
+                                flags.append("evergreen_long_tail")
                             it.calibrated_signal = CalibratedSignal(
                                 metric_kind="author_median_ratio",
                                 value=ratio,
@@ -337,6 +378,24 @@ class EvidenceFusionEngine:
                                 risk_flags=flags,
                             )
                             continue
+                    # Fallback to verified like/follower ratio if author profile was enriched with followers
+                    if plat == "xiaohongshu" and likes is not None and fans is not None and fans > 0:
+                        ratio = round(likes / float(fans), 2)
+                        flags = []
+                        b_qual = "high" if fans >= 1000 else ("medium" if fans >= 100 else "low")
+                        if fans < 100:
+                            flags.append("low_follower_denominator")
+                        if age_b in ("90d", "evergreen"):
+                            flags.append("evergreen_long_tail")
+                        it.calibrated_signal = CalibratedSignal(
+                            metric_kind="like_fan_ratio",
+                            value=ratio,
+                            baseline_median=float(fans),
+                            baseline_quality=b_qual,
+                            age_bucket=age_b,
+                            risk_flags=flags,
+                        )
+                        continue
                     # Baseline missing or 0 -> strictly None (never fake likes/1 ratio!)
                     it.calibrated_signal = CalibratedSignal(
                         metric_kind="author_median_ratio",
@@ -348,22 +407,48 @@ class EvidenceFusionEngine:
                     )
 
             elif plat == "douyin":
-                # Douyin search lacks follower baseline -> never fabricate personal outlier ratio!
+                # Douyin search lacks follower baseline unless `--enrich-authors` audited video pages
                 high_like_items = [it for it in p_items if (it.metrics.get("likes") or 0) >= 1000]
                 high_actors = {it.actor_id for it in high_like_items if it.actor_id}
+                enriched_cnt = sum(1 for it in p_items if (it.author.get("followers") or 0) > 0)
                 summaries[plat] = {
                     "metric_kind": "same_term_actor_density",
                     "high_like_posts_count": len(high_like_items),
                     "observed_distinct_author_names": len(high_actors) if high_actors else None,
-                    "note": "Author follower baseline unavailable on Douyin search; personal outlier_ratio disabled",
+                    "enriched_authors_count": enriched_cnt,
+                    "note": (
+                        f"Enriched {enriched_cnt} Douyin items with verified follower counts (like_fan_ratio active)"
+                        if enriched_cnt > 0
+                        else "Author follower baseline unavailable on Douyin search; personal outlier_ratio disabled"
+                    ),
                 }
                 for it in p_items:
-                    it.calibrated_signal = CalibratedSignal(
-                        metric_kind="same_term_actor_density",
-                        value=None,
-                        baseline_quality="unavailable",
-                        age_bucket=compute_age_bucket(it.published_at, now=now),
-                    )
+                    age_b = compute_age_bucket(it.published_at, now=now)
+                    likes = it.metrics.get("likes")
+                    fans = it.author.get("followers")
+                    if likes is not None and fans is not None and fans > 0:
+                        ratio = round(likes / float(fans), 2)
+                        flags = []
+                        b_qual = "high" if fans >= 1000 else ("medium" if fans >= 100 else "low")
+                        if fans < 100:
+                            flags.append("low_follower_denominator")
+                        if age_b in ("90d", "evergreen"):
+                            flags.append("evergreen_long_tail")
+                        it.calibrated_signal = CalibratedSignal(
+                            metric_kind="like_fan_ratio",
+                            value=ratio,
+                            baseline_median=float(fans),
+                            baseline_quality=b_qual,
+                            age_bucket=age_b,
+                            risk_flags=flags,
+                        )
+                    else:
+                        it.calibrated_signal = CalibratedSignal(
+                            metric_kind="same_term_actor_density",
+                            value=None,
+                            baseline_quality="unavailable",
+                            age_bucket=age_b,
+                        )
 
             elif plat == "wechat_mp":
                 # Public WeChat search has no read count -> measure weekly distinct publisher supply density!

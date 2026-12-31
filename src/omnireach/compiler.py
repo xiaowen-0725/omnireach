@@ -406,6 +406,25 @@ class DialectCompiler:
             short_q = term
             if dialect in ("xhs_short", "douyin_short", "bilibili_cli") and not re.search(r"AI|智能|大模型|Claude|GPT|Codex|Agent", short_q, re.I):
                 short_q = f"AI {short_q}"
+            if dialect == "xhs_short":
+                pw = str(constraints.published_within or "").strip().lower()
+                if pw in ("24h", "1d"):
+                    params["xhs_time_filter"] = "一天内"
+                    report["published_within"] = "native"
+                elif pw.endswith("d") and pw[:-1].isdigit():
+                    days_n = int(pw[:-1])
+                    if days_n <= 1:
+                        params["xhs_time_filter"] = "一天内"
+                        report["published_within"] = "native"
+                    elif days_n <= 7:
+                        params["xhs_time_filter"] = "一周内"
+                        report["published_within"] = "native" if days_n == 7 else "approximate"
+                    elif days_n <= 180:
+                        params["xhs_time_filter"] = "半年内"
+                        report["published_within"] = "post_filter"
+                if constraints.sort == "latest" and "xhs_time_filter" not in params:
+                    params["xhs_sort_filter"] = "最新"
+                    report["sort"] = "native"
             if constraints.min_likes:
                 report["min_likes"] = "post_filter"
             if constraints.min_reads:

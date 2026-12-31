@@ -27,6 +27,11 @@ def render_markdown_envelope(env: dict[str, Any], explain: bool = False) -> str:
     )
     if req.get("round2_expansion_terms"):
         lines.append(f"- **二轮联想扩词**: `{', '.join(req['round2_expansion_terms'])}`")
+    if isinstance(req.get("author_enrichment"), dict):
+        ae = req["author_enrichment"]
+        lines.append(
+            f"- **作者粉丝与基线二阶核验**: `{ae.get('status')}` (核验 `{ae.get('enriched_authors', 0)}/{ae.get('selected_targets', 0)}` 位作者, 补全 `{ae.get('updated_items', 0)}` 条证据)"
+        )
     if req.get("resumed_from"):
         lines.append(f"- **断点续跑来源**: `{req['resumed_from']}` (补跑平台: `{','.join(req.get('resumed_platforms') or [])}`)")
     lines.append(
@@ -56,11 +61,18 @@ def render_markdown_envelope(env: dict[str, Any], explain: bool = False) -> str:
         metrics = {k: v for k, v in (it.get("metrics") or {}).items() if v is not None}
         m_str = " ".join(f"{k}={v}" for k, v in metrics.items())
         pub = (it.get("published_at") or "时间未知")[:10]
-        author_name = (it.get("author") or {}).get("name") or (it.get("author") or {}).get("handle") or "未知作者"
+        author_obj = it.get("author") or {}
+        author_name = author_obj.get("name") or author_obj.get("handle") or "未知作者"
+        author_fans = author_obj.get("followers")
+        author_disp = f"{author_name} (粉丝:{author_fans})" if author_fans is not None else author_name
+        extra_ratio = ""
+        if author_fans and author_fans > 0 and metrics.get("likes") is not None and cal.get("metric_kind") != "like_fan_ratio":
+            lfr = round(metrics["likes"] / float(author_fans), 2)
+            extra_ratio = f" ｜ 赞粉比: `{lfr}x`"
         lines.append(
             f"{idx}. **[{it.get('platform')}] {it.get('title')}** (`{it.get('evidence_grade')}` · `{it.get('evidence_role')}`){cal_str}{flags_str}"
         )
-        lines.append(f"   - 作者: `{author_name}` ｜ 发布: `{pub}` ｜ 指标: `{m_str or 'null'}` ｜ 发现源: `{','.join(it.get('discovered_by_providers') or [])}`")
+        lines.append(f"   - 作者: `{author_disp}` ｜ 发布: `{pub}` ｜ 指标: `{m_str or 'null'}`{extra_ratio} ｜ 发现源: `{','.join(it.get('discovered_by_providers') or [])}`")
         lines.append(f"   - 链接: {it.get('canonical_url')}")
         if it.get("excerpt"):
             lines.append(f"   - 摘录: {it['excerpt'][:200]}")
@@ -119,6 +131,8 @@ def build_parser() -> argparse.ArgumentParser:
     s_search.add_argument("--limit", type=int, default=15)
     s_search.add_argument("--rotate", type=int, default=5, help="Deterministic daily task-word rotation count")
     s_search.add_argument("--expand", action="store_true", help="Enable bounded 2nd-round expansion from autocomplete & Round-1 comments (max 2 terms)")
+    s_search.add_argument("--enrich-authors", action="store_true", help="Stage-2 audit top Xiaohongshu/Douyin authors' follower counts & recent note medians via EGO-Browser")
+    s_search.add_argument("--enrich-limit", type=int, default=8, help="Max unique authors to audit when --enrich-authors is enabled (default: 8)")
     s_search.add_argument("--no-browser", action="store_true", help="Skip Gear-2/3 browser channels")
     s_search.add_argument("--wake-browser", action="store_true", help="Auto-wake Chrome Profile if OpenCLI bridge is offline")
     s_search.add_argument("--commercial", action="store_true", help="Enforce commercial-use license filter (skips non-commercial sources like AIHOT)")
@@ -137,6 +151,8 @@ def build_parser() -> argparse.ArgumentParser:
     s_run.add_argument("--max-cost-cny", type=float, default=None)
     s_run.add_argument("--no-browser", action="store_true")
     s_run.add_argument("--expand", action="store_true", help="Enable bounded 2nd-round expansion")
+    s_run.add_argument("--enrich-authors", action="store_true", help="Stage-2 audit top Xiaohongshu/Douyin authors' follower counts & recent medians via EGO-Browser")
+    s_run.add_argument("--enrich-limit", type=int, default=None, help="Max unique authors to audit when --enrich-authors is enabled")
     s_run.add_argument("--commercial", action="store_true")
     s_run.add_argument("--explain", action="store_true")
     s_run.add_argument("-f", "--format", choices=["md", "json", "yaml"], default="json")
@@ -594,6 +610,10 @@ def main(argv: list[str] | None = None) -> int:
             intent.no_browser = True
         if args.expand:
             intent.expand_round2 = True
+        if args.enrich_authors:
+            intent.enrich_authors = True
+        if args.enrich_limit is not None:
+            intent.enrich_authors_limit = max(1, min(20, int(args.enrich_limit)))
         if args.commercial:
             intent.commercial = True
         env = engine.execute_intent(intent)
@@ -619,6 +639,8 @@ def main(argv: list[str] | None = None) -> int:
         depth=args.depth,
         rotate_words=args.rotate,
         expand_round2=args.expand,
+        enrich_authors=args.enrich_authors,
+        enrich_authors_limit=max(1, min(20, int(args.enrich_limit))),
         no_browser=args.no_browser,
         wake_browser=args.wake_browser,
         commercial=args.commercial,

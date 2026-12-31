@@ -342,6 +342,351 @@ class OmniReachRedTeamStressTests(unittest.TestCase):
         self.assertTrue(resp.explicitly_empty)
         self.assertIsNone(resp.error_status)
 
+    def test_rt16_filter_mismatch_does_not_trip_consecutive_browser_breaker(self) -> None:
+        from omnireach.models import AttemptStatus, QueryConstraints, QueryFacet
+        from omnireach.runtime import AdapterResponse
+
+        eng = OmniReachEngine(kb=self.kb, state=self.state, browser_jitter_range=(0.0, 0.0))
+        calls: list[str] = []
+
+        def fake_ego(route, ctx):
+            calls.append(route.term_used)
+            if len(calls) <= 2:
+                old_item = build_evidence_item(
+                    platform="xiaohongshu",
+                    url=f"https://www.xiaohongshu.com/explore/65000000000000000000000{len(calls)}",
+                    title=f"两年前的旧帖 {route.term_used}",
+                    author_id="56ee61731c07df6acb6c9b8f",
+                    author_name="old_author",
+                    published_at="2024-05-01T00:00:00Z",
+                    raw_metrics={"likes": 1200},
+                )
+                return AdapterResponse(items=[old_item])
+            fresh_item = build_evidence_item(
+                platform="xiaohongshu",
+                url="https://www.xiaohongshu.com/explore/6b34d65a000000000a03c21e",
+                title="今天的最新低粉爆款",
+                author_id="56ee61731c07df6acb6c9b8f",
+                author_name="三九未来制造",
+                published_at="2026-12-30T06:52:20Z",
+                raw_metrics={"likes": 6656},
+            )
+            return AdapterResponse(items=[fresh_item])
+
+        eng.adapters["ego_browser"] = fake_ego
+        intent = QueryIR(
+            raw_query="AI",
+            platforms=["xiaohongshu"],
+            required_platforms=["xiaohongshu"],
+            depth="thorough",
+            constraints=QueryConstraints(published_within="2d", limit_per_platform=10),
+            facets=[QueryFacet(id="f1", terms_zh=["AI", "AI工具", "Claude"])],
+        )
+        with patch("omnireach.runtime.probe_opencli_bridge", return_value=(False, "offline")):
+            env = eng.execute_intent(intent, now=FIXED_NOW)
+
+        self.assertEqual(len(calls), 3)  # 3rd query was NOT skipped after 2 FILTER_MISMATCHes!
+        self.assertEqual(env.coverage_ledger["xiaohongshu"].status, "degraded_hit")
+        self.assertEqual(env.coverage_ledger["xiaohongshu"].valid_items, 1)
+        fm_count = sum(1 for a in env.attempts if a.status == AttemptStatus.FILTER_MISMATCH)
+        self.assertEqual(fm_count, 2)
+
+    def test_rt17_xhs_native_time_filter_compilation_and_script_injection(self) -> None:
+        from omnireach.adapters.browser_gear import _resolve_xhs_filter_label, run_ego_browser
+        from omnireach.compiler import DialectCompiler
+        from omnireach.models import QueryConstraints
+
+        compiler = DialectCompiler(self.kb)
+        _, p1, r1 = compiler.compile_endpoint_query(
+            "xiaohongshu", "xhs_short", RetrievalMethod.KEYWORD_SEARCH, "AI", QueryConstraints(published_within="24h"), now=FIXED_NOW
+        )
+        self.assertEqual(p1["xhs_time_filter"], "一天内")
+        self.assertEqual(r1["published_within"], "native")
+
+        _, p2, r2 = compiler.compile_endpoint_query(
+            "xiaohongshu", "xhs_short", RetrievalMethod.KEYWORD_SEARCH, "AI", QueryConstraints(published_within="2d"), now=FIXED_NOW
+        )
+        self.assertEqual(p2["xhs_time_filter"], "一周内")
+        self.assertEqual(r2["published_within"], "approximate")
+
+        _, p3, _ = compiler.compile_endpoint_query(
+            "xiaohongshu", "xhs_short", RetrievalMethod.KEYWORD_SEARCH, "AI", QueryConstraints(published_within="all", sort="latest"), now=FIXED_NOW
+        )
+        self.assertEqual(p3["xhs_sort_filter"], "最新")
+
+        route = CompiledRoute(
+            route_id="r_xhs", platform="xiaohongshu", provider_id="ego_browser", endpoint_id="xhs_dom_search",
+            track_id="t1", track_kind="native_index", gear=3, lane="browser", tier=0,
+            method=RetrievalMethod.KEYWORD_SEARCH, facet_id="f1", evidence_role="discovery",
+            term_used="AI", compiled_query="AI", params=p1,
+        )
+        ctx = ExecutionContext("run_xhs1", QueryIR(raw_query="AI", constraints=QueryConstraints(published_within="24h")), self.kb, self.state, HttpTransport(self.state))
+        self.assertEqual(_resolve_xhs_filter_label(route, ctx), "一天内")
+
+        captured_scripts: list[str] = []
+
+        def fake_run(cmd, input=None, **kwargs):
+            if input:
+                captured_scripts.append(input)
+            fake_out = "__OMNIREACH_JSON__" + json.dumps(
+                {
+                    "currentUrl": "https://www.xiaohongshu.com/search_result?keyword=AI",
+                    "bodySample": "小红书搜索结果 " + ("笔记 " * 40),
+                    "items": [
+                        {
+                            "title": "AI 24小时热帖",
+                            "excerpt": "AI 24小时热帖",
+                            "url": "https://www.xiaohongshu.com/explore/6b34d65a000000000a03c21e",
+                            "author": "三九未来制造",
+                            "author_id": "56ee61731c07df6acb6c9b8f",
+                            "published_at": "3小时前",
+                            "likes": "6656",
+                        }
+                    ],
+                }
+            )
+            return type("P", (), {"returncode": 0, "stdout": fake_out, "stderr": ""})()
+
+        with patch("omnireach.adapters.browser_gear.is_ego_lite_running", return_value=True), patch(
+            "subprocess.run", side_effect=fake_run
+        ):
+            resp = run_ego_browser(route, ctx)
+        self.assertEqual(len(resp.items), 1)
+        self.assertTrue(any('"\\u4e00\\u5929\\u5185"' in s or '"一天内"' in s for s in captured_scripts))
+
+    def test_rt18_author_enrichment_target_selection_ssrf_guard_and_dedup(self) -> None:
+        from omnireach.adapters.browser_gear import _select_author_enrichment_targets
+
+        bad_xhs = build_evidence_item(
+            platform="xiaohongshu",
+            url="https://www.xiaohongshu.com/explore/6b34d65a000000000a03c21e",
+            title="恶意外链ID",
+            author_id="../../etc/passwd",
+            author_name="evil",
+            raw_metrics={"likes": 99999},
+        )
+        bad_dy = build_evidence_item(
+            platform="douyin",
+            url="http://127.0.0.1:8080/video/7725013466246827306",
+            title="SSRF本地视频",
+            author_name="ssrf_actor",
+            raw_metrics={"likes": 88888},
+        )
+        good_xhs = build_evidence_item(
+            platform="xiaohongshu",
+            url="https://www.xiaohongshu.com/explore/6b34d65a000000000a03c21e",
+            title="真实XHS爆款",
+            author_id="56ee61731c07df6acb6c9b8f",
+            author_name="三九未来制造",
+            raw_metrics={"likes": 6656},
+        )
+        good_dy = build_evidence_item(
+            platform="douyin",
+            url="https://www.douyin.com/video/7725013466246827306",
+            title="真实抖音爆款",
+            author_name="windisfree聊AI",
+            raw_metrics={"likes": 24000},
+        )
+        dup_dy = build_evidence_item(
+            platform="douyin",
+            url="https://www.douyin.com/video/7725013466246827307",
+            title="同一作者低赞视频",
+            author_name="windisfree聊AI",
+            raw_metrics={"likes": 300},
+        )
+        targets = _select_author_enrichment_targets([bad_xhs, bad_dy, good_xhs, dup_dy, good_dy], self.state, max_authors=5)
+        self.assertEqual(len(targets), 2)
+        self.assertEqual(targets[0]["platform"], "douyin")
+        self.assertEqual(targets[0]["url"], "https://www.douyin.com/video/7725013466246827306")
+        self.assertEqual(targets[1]["platform"], "xiaohongshu")
+        self.assertEqual(targets[1]["url"], "https://www.xiaohongshu.com/user/profile/56ee61731c07df6acb6c9b8f")
+
+    def test_rt19_author_enrichment_calibration_and_sqlite_cache(self) -> None:
+        from omnireach.adapters.browser_gear import enrich_authors_via_ego
+        from omnireach.fusion import EvidenceFusionEngine
+        from omnireach.models import PlatformCoverageEntry
+
+        xhs_main = build_evidence_item(
+            platform="xiaohongshu",
+            url="https://www.xiaohongshu.com/explore/6b34d65a000000000a03c21e",
+            title="6个顶级AI工具怎么选？其实个个都偏科",
+            author_id="56ee61731c07df6acb6c9b8f",
+            author_name="三九未来制造",
+            published_at="2026-12-30T06:52:20Z",
+            raw_metrics={"likes": 6656},
+        )
+        xhs_newbie = build_evidence_item(
+            platform="xiaohongshu",
+            url="https://www.xiaohongshu.com/explore/6b34d65a000000000a03c21f",
+            title="新号仅发3篇就爆了",
+            author_id="6808bce2000000000e02e488",
+            author_name="新号小哥",
+            published_at="2026-12-30T08:00:00Z",
+            raw_metrics={"likes": 3000},
+        )
+        dy_enriched = build_evidence_item(
+            platform="douyin",
+            url="https://www.douyin.com/video/7725013466246827306",
+            title="谷歌 Gemini 圣诞节被盗",
+            author_name="windisfree聊AI",
+            published_at="2026-12-30T08:37:37Z",
+            raw_metrics={"likes": 24000},
+        )
+        dy_plain = build_evidence_item(
+            platform="douyin",
+            url="https://www.douyin.com/video/7725013466246827999",
+            title="未核验作者的普通视频",
+            author_name="未核验号",
+            published_at="2026-12-30T09:00:00Z",
+            raw_metrics={"likes": 1500},
+        )
+
+        fake_enrich_out = "__OMNIREACH_ENRICH__" + json.dumps(
+            [
+                {
+                    "platform": "xiaohongshu",
+                    "key": "56ee61731c07df6acb6c9b8f",
+                    "followers_raw": "577",
+                    "recent_likes": ["6700", "7", "5", "37", "34", "2643", "1", "4", "4", "2", "8", "19"],
+                },
+                {
+                    "platform": "xiaohongshu",
+                    "key": "6808bce2000000000e02e488",
+                    "followers_raw": "500",
+                    "recent_likes": ["3000", "5"],  # < 5 samples -> fallback to like_fan_ratio!
+                },
+                {
+                    "platform": "douyin",
+                    "key": "windisfree聊ai",
+                    "followers_raw": "5319",
+                    "profile_link": "/user/MS4wLjABAAAA_demo_sec_uid_123456",
+                },
+            ]
+        )
+        ctx = ExecutionContext("run_enr1", QueryIR(raw_query="AI", enrich_authors=True), self.kb, self.state, HttpTransport(self.state))
+        discovered_baselines: dict[str, tuple[float, int]] = {}
+        fake_proc = type("P", (), {"returncode": 0, "stdout": fake_enrich_out, "stderr": ""})()
+
+        with patch("omnireach.adapters.browser_gear.is_ego_lite_running", return_value=True), patch(
+            "subprocess.run", return_value=fake_proc
+        ):
+            summary = enrich_authors_via_ego([xhs_main, xhs_newbie, dy_enriched, dy_plain], ctx, discovered_baselines, max_authors=3)
+
+        self.assertEqual(summary["status"], "ok")
+        self.assertEqual(summary["enriched_authors"], 3)
+        self.assertEqual(xhs_main.author["followers"], 577)
+        self.assertEqual(dy_enriched.author["followers"], 5319)
+        self.assertEqual(dy_enriched.author["id"], "MS4wLjABAAAA_demo_sec_uid_123456")
+        cached = self.state.get_entity_baseline("xiaohongshu", "56ee61731c07df6acb6c9b8f")
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached[1], 12)
+
+        ledger = {
+            "xiaohongshu": PlatformCoverageEntry(platform="xiaohongshu", required=True, status="degraded_hit", valid_items=2),
+            "douyin": PlatformCoverageEntry(platform="douyin", required=False, status="degraded_hit", valid_items=2),
+        }
+        fused, _, _ = EvidenceFusionEngine().fuse_and_assess(
+            [xhs_main, xhs_newbie, dy_enriched, dy_plain], ledger, QueryIR(raw_query="AI"), entity_baselines=discovered_baselines, now=FIXED_NOW
+        )
+        by_url = {it.canonical_url: it for it in fused}
+        self.assertEqual(by_url[xhs_main.canonical_url].calibrated_signal.metric_kind, "author_median_ratio")
+        self.assertGreater(by_url[xhs_main.canonical_url].calibrated_signal.value, 500.0)
+        self.assertEqual(by_url[xhs_newbie.canonical_url].calibrated_signal.metric_kind, "like_fan_ratio")
+        self.assertEqual(by_url[xhs_newbie.canonical_url].calibrated_signal.value, 6.0)
+        self.assertEqual(by_url[dy_enriched.canonical_url].calibrated_signal.metric_kind, "like_fan_ratio")
+        self.assertEqual(by_url[dy_enriched.canonical_url].calibrated_signal.value, 4.51)
+        self.assertEqual(by_url[dy_enriched.canonical_url].calibrated_signal.baseline_quality, "high")
+        self.assertIsNone(by_url[dy_plain.canonical_url].calibrated_signal.value)
+
+    def test_rt20_social_matrix_spam_and_bilibili_engagement_anomaly_demotion(self) -> None:
+        from omnireach.fusion import EvidenceFusionEngine
+        from omnireach.models import PlatformCoverageEntry
+
+        same_title = "零基础 WorkBuddy 全套教程｜从下载安装、基础使用到AI智能体搭建完整实操"
+        bots = [
+            build_evidence_item(
+                platform="bilibili",
+                url=f"https://www.bilibili.com/video/BV1bot00000{i}",
+                title=same_title,
+                author_id=f"bot_u_{i}",
+                author_name=f"矩阵号{i}",
+                author_followers=70 + i * 10,
+                published_at="2026-12-31T04:45:00Z",
+                raw_metrics={"views": 218, "likes": 164, "saves": 202},
+            )
+            for i in range(3)
+        ]
+        for b in bots:
+            b.matched_variants = {"bilibili:native:core": 1}
+
+        genuine = build_evidence_item(
+            platform="bilibili",
+            url="https://www.bilibili.com/video/BV1eF22zQEeL",
+            title="假如Claude今晚被黑客AI攻破，完整权重全网免费下",
+            author_id="634298891",
+            author_name="一个话剧爱好者",
+            author_followers=553,
+            published_at="2026-12-30T13:36:43Z",
+            raw_metrics={"views": 7343, "likes": 103, "saves": 15},
+        )
+        genuine.matched_variants = {"bilibili:native:core": 5}
+
+        ledger = {"bilibili": PlatformCoverageEntry(platform="bilibili", required=True, status="online_hit", valid_items=4)}
+        fused, _, _ = EvidenceFusionEngine().fuse_and_assess(bots + [genuine], ledger, QueryIR(raw_query="AI"), now=FIXED_NOW)
+        self.assertEqual(fused[0].origin_id, "bilibili:BV1eF22zQEeL")
+        for b in fused[1:]:
+            self.assertIn("suspected_matrix_spam", b.integrity_flags)
+            self.assertIn("suspected_engagement_anomaly", b.integrity_flags)
+
+    def test_rt21_cli_enrich_authors_flag_and_markdown_rendering(self) -> None:
+        from omnireach.cli import build_parser, render_markdown_envelope
+
+        parser = build_parser()
+        ns_s = parser.parse_args(["search", "AI", "--enrich-authors", "--enrich-limit", "6"])
+        self.assertTrue(ns_s.enrich_authors)
+        self.assertEqual(ns_s.enrich_limit, 6)
+        ns_r = parser.parse_args(["run", "--intent", "-", "--enrich-authors", "--enrich-limit", "10"])
+        self.assertTrue(ns_r.enrich_authors)
+        self.assertEqual(ns_r.enrich_limit, 10)
+
+        md = render_markdown_envelope(
+            {
+                "schema_version": "3.0",
+                "run_id": "run_demo",
+                "request": {
+                    "raw_query": "AI",
+                    "profile": "creator-topic",
+                    "depth": "standard",
+                    "elapsed_ms": 1200,
+                    "author_enrichment": {
+                        "status": "ok",
+                        "selected_targets": 2,
+                        "enriched_authors": 2,
+                        "updated_items": 2,
+                    },
+                },
+                "assessment": {"conclusion_status": "supported", "required_coverage_completed": 1, "required_coverage_required": 1, "required_coverage_ratio": 1.0},
+                "coverage_ledger": {},
+                "items": [
+                    {
+                        "platform": "xiaohongshu",
+                        "title": "6个顶级AI工具怎么选？其实个个都偏科",
+                        "evidence_grade": "platform_meta",
+                        "evidence_role": "discovery",
+                        "author": {"name": "三九未来制造", "followers": 577},
+                        "published_at": "2026-12-30T06:52:20Z",
+                        "metrics": {"likes": 6656},
+                        "calibrated_signal": {"metric_kind": "author_median_ratio", "value": 832.0, "baseline_quality": "low", "risk_flags": ["low_baseline_median"]},
+                        "discovered_by_providers": ["ego_browser"],
+                        "canonical_url": "https://www.xiaohongshu.com/explore/6b34d65a000000000a03c21e",
+                    }
+                ],
+            }
+        )
+        self.assertIn("作者粉丝与基线二阶核验", md)
+        self.assertIn("粉丝:577", md)
+        self.assertIn("赞粉比: `11.54x`", md)
+
 
 if __name__ == "__main__":
     unittest.main()

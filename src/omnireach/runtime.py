@@ -498,7 +498,16 @@ class OmniReachEngine:
 
             if any(a.status in (AttemptStatus.VALID_HIT, AttemptStatus.VALID_EMPTY) for a in t_attempts):
                 site_consec_fails[plat] = 0
-            elif any(a.gear in (2, 3) and a.status != AttemptStatus.ENV_OFFLINE for a in t_attempts):
+            elif any(
+                a.gear in (2, 3)
+                and a.status
+                not in (
+                    AttemptStatus.ENV_OFFLINE,
+                    AttemptStatus.FILTER_MISMATCH,
+                    AttemptStatus.QUOTA_HALTED,
+                )
+                for a in t_attempts
+            ):
                 site_consec_fails[plat] = site_consec_fails.get(plat, 0) + 1
 
         # Pull cached baselines from state.sqlite for all seen actors
@@ -566,6 +575,18 @@ class OmniReachEngine:
                     finally:
                         pool2.shutdown(wait=False, cancel_futures=True)
 
+        # Optional on-demand Stage-2 Author Follower & Baseline Enrichment (Xiaohongshu / Douyin via EGO-Browser)
+        author_enrichment_summary: dict[str, Any] | None = None
+        if intent.enrich_authors:
+            from omnireach.adapters.browser_gear import enrich_authors_via_ego
+
+            author_enrichment_summary = enrich_authors_via_ego(
+                items=all_items,
+                ctx=ctx,
+                discovered_baselines=discovered_baselines,
+                max_authors=intent.enrich_authors_limit,
+            )
+
         for it in all_items:
             actor_raw = it.author.get("handle") or it.author.get("id") or it.author.get("name")
             aid = it.actor_id or (f"{it.platform}:{str(actor_raw).strip().lower()}" if actor_raw else "")
@@ -607,6 +628,7 @@ class OmniReachEngine:
                 "lexicon_matched_concepts": plan_meta["lexicon_matched_concepts"],
                 "semantic_expansion_complete": plan_meta["semantic_expansion_complete"],
                 "round2_expansion_terms": round2_terms,
+                "author_enrichment": author_enrichment_summary,
             },
             coverage_ledger=coverage_ledger,
             assessment=assessment,

@@ -125,6 +125,8 @@ class QueryIR:
     wake_browser: bool = False
     rotate_words: int = 5
     expand_round2: bool = False
+    enrich_authors: bool = False
+    enrich_authors_limit: int = 8
     token_budget: int = 6000
     intent_version: int = 1
 
@@ -181,6 +183,8 @@ class QueryIR:
             wake_browser=bool(data.get("wake_browser", False)),
             rotate_words=_safe_int(data.get("rotate_words"), 5, min_v=1, max_v=20) or 5,
             expand_round2=bool(data.get("expand_round2", False)),
+            enrich_authors=bool(data.get("enrich_authors", False)),
+            enrich_authors_limit=_safe_int(data.get("enrich_authors_limit"), 8, min_v=1, max_v=20) or 8,
             token_budget=_safe_int(data.get("token_budget"), 6000, min_v=500, max_v=50000) or 6000,
             intent_version=_safe_int(data.get("intent_version"), 1, min_v=1) or 1,
         )

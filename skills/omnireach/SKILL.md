@@ -27,9 +27,12 @@ omnireach hot --platforms aihot,hn,github,v2ex --limit 10
 omnireach suggest "AI写周报" --sources bilibili,baidu,youtube,google,trends --geo US
 ```
 
-### 4. Quick Search + Bounded 2nd-Round Expansion (`--expand`)
+### 4. Quick Search + Bounded 2nd-Round Expansion (`--expand`) & Low-Fan Author Audit (`--enrich-authors`)
 ```bash
 omnireach search "Cursor" --profile product-intel --time 14d --expand --explain
+
+# Low-follower breakout scouting on Xiaohongshu / Douyin / Bilibili (Stage-2 follower & median audit via EGO-Browser)
+omnireach search "AI" --platforms xiaohongshu,douyin,bilibili --time 24h --enrich-authors --enrich-limit 8 --explain
 ```
 
 ### 5. Structured Multi-Facet Agent Research (`QueryIR` Mode — Recommended for Agents)

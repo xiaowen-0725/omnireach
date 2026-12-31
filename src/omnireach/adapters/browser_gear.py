@@ -26,9 +26,18 @@ def _extract_leading_metric(raw: Any) -> str | None:
     return m.group(1).strip() if m else None
 
 from omnireach.adapters.common import build_evidence_item, extract_json_payload
-from omnireach.hygiene import decode_douyin_id_timestamp, inspect_raw_for_false_200, unwrap_aggregator_item
+from omnireach.hygiene import (
+    decode_douyin_id_timestamp,
+    inspect_raw_for_false_200,
+    parse_metric_count,
+    unwrap_aggregator_item,
+)
 from omnireach.models import AttemptStatus, CompiledRoute, EvidenceGrade, EvidenceItem, Observation
 from omnireach.runtime import AdapterResponse, ExecutionContext
+
+_XHS_AUTHOR_ID_RE = re.compile(r"^[0-9a-fA-F]{16,32}$")
+_DOUYIN_VIDEO_URL_RE = re.compile(r"^https://www\.douyin\.com/video/(\d{10,25})(?:[/?#].*)?$")
+_DOUYIN_SEC_UID_RE = re.compile(r"/user/([A-Za-z0-9_-]{16,120})")
 
 
 def is_ego_lite_running() -> bool:
@@ -246,6 +255,289 @@ await task.finish({{ keep: [] }});
         pass
 
 
+def _resolve_xhs_filter_label(route: CompiledRoute, ctx: ExecutionContext) -> str | None:
+    """Choose a single native Xiaohongshu search filter label matching requested time/sort constraints."""
+    if route.platform != "xiaohongshu":
+        return None
+    explicit = route.params.get("xhs_time_filter") or route.params.get("xhs_sort_filter")
+    if explicit:
+        return str(explicit)
+    pw = str(ctx.intent.constraints.published_within or "").strip().lower()
+    if pw in ("24h", "1d"):
+        return "一天内"
+    if pw.endswith("d") and pw[:-1].isdigit():
+        days_n = int(pw[:-1])
+        if days_n <= 1:
+            return "一天内"
+        if days_n <= 7:
+            return "一周内"
+        if days_n <= 180:
+            return "半年内"
+    if str(ctx.intent.constraints.sort or "").lower() == "latest":
+        return "最新"
+    return None
+
+
+def _compute_median(values: list[int]) -> float | None:
+    if not values:
+        return None
+    ordered = sorted(values)
+    n = len(ordered)
+    mid = n // 2
+    if n % 2 == 1:
+        return float(ordered[mid])
+    return round((ordered[mid - 1] + ordered[mid]) / 2.0, 2)
+
+
+def _select_author_enrichment_targets(
+    items: list[EvidenceItem], state: Any, max_authors: int = 8
+) -> list[dict[str, Any]]:
+    """Select top-liked distinct Xiaohongshu/Douyin authors missing verified followers/baselines."""
+    cap = max(1, min(15, int(max_authors)))
+    best_by_key: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
+
+    for it in items:
+        likes = int(it.metrics.get("likes") or 0)
+        if it.platform == "xiaohongshu":
+            aid = str(it.author.get("id") or "").strip()
+            if not aid or not _XHS_AUTHOR_ID_RE.match(aid):
+                continue
+            has_fans = it.author.get("followers") is not None
+            has_base = bool(state and state.get_entity_baseline("xiaohongshu", aid.lower()))
+            if has_fans and has_base:
+                continue
+            key = ("xiaohongshu", aid.lower())
+            prev = best_by_key.get(key)
+            if prev is None or likes > prev[0]:
+                best_by_key[key] = (
+                    likes,
+                    {
+                        "platform": "xiaohongshu",
+                        "key": aid.lower(),
+                        "author_id": aid,
+                        "author_name": it.author.get("name") or "",
+                        "url": f"https://www.xiaohongshu.com/user/profile/{aid}",
+                        "likes": likes,
+                    },
+                )
+        elif it.platform == "douyin":
+            if it.author.get("followers") is not None:
+                continue
+            m_vid = _DOUYIN_VIDEO_URL_RE.match(str(it.canonical_url or ""))
+            if not m_vid:
+                continue
+            actor_name = str(it.author.get("name") or it.author.get("id") or m_vid.group(1)).strip()
+            key = ("douyin", actor_name.lower())
+            prev = best_by_key.get(key)
+            if prev is None or likes > prev[0]:
+                best_by_key[key] = (
+                    likes,
+                    {
+                        "platform": "douyin",
+                        "key": actor_name.lower(),
+                        "author_name": actor_name,
+                        "url": f"https://www.douyin.com/video/{m_vid.group(1)}",
+                        "likes": likes,
+                    },
+                )
+
+    ranked = sorted(best_by_key.values(), key=lambda x: x[0], reverse=True)
+    return [entry for _score, entry in ranked[:cap]]
+
+
+def _apply_author_enrichment_results(
+    items: list[EvidenceItem],
+    results: list[dict[str, Any]],
+    state: Any,
+    discovered_baselines: dict[str, tuple[float, int]],
+) -> dict[str, int]:
+    """Backfill verified author followers & recent-note median baselines onto EvidenceItems & state.sqlite."""
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    enriched_authors = 0
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        plat = str(row.get("platform") or "")
+        key = str(row.get("key") or "").lower()
+        if not plat or not key:
+            continue
+        fans_val, _ = parse_metric_count(row.get("followers_raw"))
+        recent_nums: list[int] = []
+        for raw_lk in row.get("recent_likes") or []:
+            lk_val, _ = parse_metric_count(raw_lk)
+            if lk_val is not None:
+                recent_nums.append(lk_val)
+        med = _compute_median(recent_nums)
+        sample_n = len(recent_nums)
+        sec_uid: str | None = None
+        prof_href = str(row.get("profile_link") or "")
+        m_sec = _DOUYIN_SEC_UID_RE.search(prof_href)
+        if m_sec:
+            sec_uid = m_sec.group(1)
+
+        if fans_val is None and med is None:
+            continue
+        enriched_authors += 1
+        by_key[(plat, key)] = {
+            "followers": fans_val,
+            "median": med,
+            "sample_size": sample_n,
+            "sec_uid": sec_uid,
+        }
+        if plat == "xiaohongshu" and med is not None and sample_n > 0:
+            if state:
+                state.save_entity_baseline("xiaohongshu", key, "likes", med, sample_n)
+            discovered_baselines[f"xiaohongshu:{key}"] = (med, sample_n)
+
+    updated_items = 0
+    for it in items:
+        if it.platform == "xiaohongshu":
+            aid = str(it.author.get("id") or "").strip().lower()
+            info = by_key.get(("xiaohongshu", aid)) if aid else None
+        elif it.platform == "douyin":
+            aname = str(it.author.get("name") or it.author.get("id") or "").strip().lower()
+            info = by_key.get(("douyin", aname)) if aname else None
+        else:
+            info = None
+        if not info:
+            continue
+        changed = False
+        if info["followers"] is not None:
+            it.author["followers"] = info["followers"]
+            changed = True
+        if info["sec_uid"] and not it.author.get("id"):
+            it.author["id"] = info["sec_uid"]
+            changed = True
+        if changed:
+            updated_items += 1
+
+    return {"enriched_authors": enriched_authors, "updated_items": updated_items}
+
+
+def enrich_authors_via_ego(
+    items: list[EvidenceItem],
+    ctx: ExecutionContext,
+    discovered_baselines: dict[str, tuple[float, int]],
+    max_authors: int = 8,
+) -> dict[str, Any]:
+    """On-demand Stage-2 author follower & recent-median audit in ONE isolated EGO-Browser TaskSpace."""
+    if ctx.intent.no_browser:
+        return {"status": "skipped_no_browser", "selected_targets": 0, "enriched_authors": 0, "updated_items": 0}
+    if not is_ego_lite_running() and not ctx.intent.wake_browser:
+        return {"status": "skipped_ego_offline", "selected_targets": 0, "enriched_authors": 0, "updated_items": 0}
+
+    targets = _select_author_enrichment_targets(items, ctx.state, max_authors=max_authors)
+    if not targets:
+        return {"status": "no_targets_needed", "selected_targets": 0, "enriched_authors": 0, "updated_items": 0}
+
+    space_name = f"omnireach-enrich-{ctx.run_id[-6:]}"
+    targets_json = json.dumps(targets, ensure_ascii=False)
+    js_script = f"""
+const task = await createTaskSpace({json.dumps(space_name)});
+const page = task.page("p1");
+const targets = {targets_json};
+const out = [];
+for (const t of targets) {{
+  try {{
+    try {{
+      await page.goto(t.url, {{ timeout: 11000 }});
+    }} catch (e) {{
+      if (!String(e).includes("Timeout")) throw e;
+    }}
+    if (t.platform === "xiaohongshu") {{
+      const start = Date.now();
+      while (Date.now() - start < 8000) {{
+        const ok = await page.evaluate(() => !!document.querySelector(".user-interactions, .info-part, .user-name"));
+        if (ok) break;
+        await new Promise((r) => setTimeout(r, 300));
+      }}
+      await new Promise((r) => setTimeout(r, 700));
+      const prof = await page.evaluate(() => {{
+        const stats = {{}};
+        for (const el of document.querySelectorAll(".user-interactions > div, .data-info .shows, .user-interactions span")) {{
+          const txt = (el.innerText || "").replace(/\\s+/g, " ").trim();
+          const m = txt.match(/^([\\d.万亿+]+)\\s*(关注|粉丝|获赞与收藏)$/);
+          if (m) stats[m[2]] = m[1];
+        }}
+        const recentLikes = [];
+        for (const card of document.querySelectorAll("section.note-item")) {{
+          const lk = (card.querySelector(".like-wrapper .count, .count")?.innerText || "").trim();
+          if (lk && lk !== "赞") recentLikes.push(lk);
+          else if (lk === "赞") recentLikes.push("0");
+        }}
+        return {{
+          followers_raw: stats["粉丝"] || null,
+          total_likes_raw: stats["获赞与收藏"] || null,
+          recent_likes: recentLikes.slice(0, 16),
+        }};
+      }});
+      out.push({{ platform: t.platform, key: t.key, ...prof }});
+    }} else if (t.platform === "douyin") {{
+      const start = Date.now();
+      while (Date.now() - start < 7500) {{
+        const ok = await page.evaluate(() => /粉丝/.test(document.body?.innerText || "") && (document.body?.innerText || "").length > 180);
+        if (ok) break;
+        await new Promise((r) => setTimeout(r, 300));
+      }}
+      await new Promise((r) => setTimeout(r, 600));
+      const prof = await page.evaluate(() => {{
+        const txt = document.body?.innerText || "";
+        const mFans = txt.match(/粉丝[\\s\\n]*([\\d.,]+[万亿wW]?)/);
+        const mTotal = txt.match(/获赞[\\s\\n]*([\\d.,]+[万亿wW]?)/);
+        const pLink = document.querySelector('a[href*="/user/MS4wLjAB"]')?.getAttribute("href") || null;
+        return {{
+          followers_raw: mFans ? mFans[1] : null,
+          total_likes_raw: mTotal ? mTotal[1] : null,
+          profile_link: pLink,
+        }};
+      }});
+      out.push({{ platform: t.platform, key: t.key, ...prof }});
+    }}
+  }} catch (_err) {{
+    out.push({{ platform: t.platform, key: t.key, followers_raw: null }});
+  }}
+}}
+console.log("__OMNIREACH_ENRICH__" + JSON.stringify(out));
+"""
+    timeout_s = min(90.0, 18.0 + len(targets) * 6.5)
+    try:
+        proc = subprocess.run(
+            ["ego-browser", "nodejs"],
+            input=js_script,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "status": "timeout",
+            "selected_targets": len(targets),
+            "enriched_authors": 0,
+            "updated_items": 0,
+        }
+    finally:
+        _finish_ego_space(space_name)
+
+    raw = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+    marker = raw.find("__OMNIREACH_ENRICH__")
+    payload = extract_json_payload(raw[marker + len("__OMNIREACH_ENRICH__") :] if marker >= 0 else raw)
+    if not isinstance(payload, list):
+        return {
+            "status": "parse_failed",
+            "selected_targets": len(targets),
+            "enriched_authors": 0,
+            "updated_items": 0,
+        }
+    applied = _apply_author_enrichment_results(items, payload, ctx.state, discovered_baselines)
+    return {
+        "status": "ok",
+        "selected_targets": len(targets),
+        "enriched_authors": applied["enriched_authors"],
+        "updated_items": applied["updated_items"],
+    }
+
+
 def run_ego_browser(route: CompiledRoute, ctx: ExecutionContext) -> AdapterResponse:
     if not is_ego_lite_running() and not ctx.intent.wake_browser:
         return AdapterResponse(
@@ -256,6 +548,40 @@ def run_ego_browser(route: CompiledRoute, ctx: ExecutionContext) -> AdapterRespo
     limit = min(15, int(route.params.get("limit") or 12))
     target_url, wait_expr, extractor_fn = _build_target_url_and_extractor(route)
     space_name = f"omnireach-{ctx.run_id[-6:]}-{route.platform}"
+    xhs_filter_label = _resolve_xhs_filter_label(route, ctx)
+    xhs_filter_js = ""
+    if xhs_filter_label:
+        xhs_filter_js = f"""
+try {{
+  const trigger = await page.evaluate(() => {{
+    const el = document.querySelector(".filter, .filter-box");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 ? {{ x: r.x + r.width / 2, y: r.y + r.height / 2 }} : null;
+  }});
+  if (trigger) {{
+    await page.mouse.move(trigger.x, trigger.y);
+    await new Promise((r) => setTimeout(r, 650));
+    const pt = await page.evaluate((targetLabel) => {{
+      const nodes = Array.from(document.querySelectorAll(".filter-panel *, .filters-wrapper *, .popover-container *"));
+      for (const el of nodes) {{
+        if (el.children.length === 0 && (el.innerText || "").trim() === targetLabel) {{
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {{
+            return {{ x: r.x + r.width / 2, y: r.y + r.height / 2 }};
+          }}
+        }}
+      }}
+      return null;
+    }}, {json.dumps(xhs_filter_label)});
+    if (pt) {{
+      await page.mouse.click(pt.x, pt.y);
+      await page.mouse.move(100, 300);
+      await new Promise((r) => setTimeout(r, 1800));
+    }}
+  }}
+}} catch (_fe) {{}}
+"""
 
     round1_js = f"""
 const task = await createTaskSpace({json.dumps(space_name)});
@@ -272,6 +598,7 @@ try {{
     {{ timeout: 7500 }}
   );
 }} catch (_e) {{}}
+{xhs_filter_js}
 const currentUrl = await page.url();
 const data = await page.evaluate({extractor_fn.strip()}, {{ limit: {limit} }});
 data.currentUrl = currentUrl;
@@ -283,7 +610,7 @@ console.log("__OMNIREACH_JSON__" + JSON.stringify(data));
             input=round1_js,
             capture_output=True,
             text=True,
-            timeout=25.0,
+            timeout=30.0 if xhs_filter_label else 25.0,
             check=False,
         )
     finally:

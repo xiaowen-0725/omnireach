@@ -32,8 +32,9 @@ omnireach profiles
 omnireach hot --platforms aihot,hn,github,v2ex --limit 8
 omnireach suggest "AI写周报" --sources bilibili,baidu,youtube,google,trends
 
-# Cross-industry search with bounded Round-2 expansion
+# Cross-industry search with bounded Round-2 expansion & Stage-2 low-fan author audit
 omnireach search "Cursor" --profile product-intel --time 14d --expand --explain
+omnireach search "AI" --platforms xiaohongshu,douyin,bilibili --time 24h --enrich-authors --enrich-limit 8 --explain
 
 # Deep-dive raw comment & GitHub issue pain clustering
 omnireach discussions --url "https://github.com/anthropics/claude-code" --url "https://news.ycombinator.com/item?id=51093851"
@@ -44,6 +45,6 @@ omnireach diff <before_run_id> <after_run_id>
 omnireach watch add --platform youtube --actor "@NateHerk" --threshold 2.5
 omnireach watch check
 
-# Run all 70 offline golden benchmark tests (zero warnings)
+# Run all 91 offline golden + red-team stress tests (zero warnings)
 PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
 ```
