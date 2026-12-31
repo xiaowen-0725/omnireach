@@ -45,6 +45,6 @@ omnireach diff <before_run_id> <after_run_id>
 omnireach watch add --platform youtube --actor "@NateHerk" --threshold 2.5
 omnireach watch check
 
-# Run all 91 offline golden + red-team stress tests (zero warnings)
+# Run all 92 offline golden + red-team stress tests (zero warnings)
 PYTHONPATH=src python3 -W error -m unittest discover -s tests -v
 ```

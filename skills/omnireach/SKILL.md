@@ -9,7 +9,7 @@ OmniReach (`omnireach`) is a zero-LLM, zero-daemon local intelligence engine tha
 
 ## Command Playbook
 
-Invoke `/Users/zhoujw/develop/github/omnireach/bin/omnireach` (or `omnireach` if `~/.local/bin` is on `PATH`):
+Invoke `omnireach` (after running `./scripts/install_skill.sh`, or directly via `./bin/omnireach`):
 
 ### 1. Inspect Readiness Matrix, Dormant Slots & Cross-Industry Profiles (Read-Only)
 ```bash

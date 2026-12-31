@@ -687,6 +687,37 @@ class OmniReachRedTeamStressTests(unittest.TestCase):
         self.assertIn("粉丝:577", md)
         self.assertIn("赞粉比: `11.54x`", md)
 
+    def test_rt22_non_ai_queries_not_polluted_with_ai_prefix_and_ai_pain_preserved(self) -> None:
+        from omnireach.compiler import DialectCompiler
+        from omnireach.models import QueryFacet
+
+        compiler = DialectCompiler(self.kb)
+        # 1. Pure non-AI design query (including English word 'Tailwind' containing 'ai' substring!)
+        non_ai_intent = QueryIR(
+            raw_query="Tailwind 暗黑监控大屏 UI设计",
+            objective="搜索暗黑风设备监控中台设计灵感",
+            platforms=["xiaohongshu", "bilibili", "douyin"],
+            depth="quick",
+            facets=[QueryFacet(id="f1", terms_zh=["监控大屏 暗黑 UI设计"])],
+        )
+        non_ai_routes = compiler.compile_plan(non_ai_intent, now=FIXED_NOW)
+        self.assertTrue(non_ai_routes)
+        for r in non_ai_routes:
+            self.assertEqual(r.compiled_query, "监控大屏 暗黑 UI设计")
+
+        # 2. Genuine AI-context query expands pain term with "AI " disambiguation prefix
+        ai_intent = QueryIR(
+            raw_query="AI写周报",
+            objective="AI写周报",
+            platforms=["xiaohongshu", "bilibili"],
+            depth="quick",
+            facets=[QueryFacet(id="f1", terms_zh=["写周报 效率"])],
+        )
+        ai_routes = compiler.compile_plan(ai_intent, now=FIXED_NOW)
+        self.assertTrue(ai_routes)
+        for r in ai_routes:
+            self.assertEqual(r.compiled_query, "AI 写周报 效率")
+
 
 if __name__ == "__main__":
     unittest.main()

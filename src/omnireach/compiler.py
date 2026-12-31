@@ -14,6 +14,11 @@ from typing import Any
 from omnireach.models import CompiledRoute, QueryConstraints, QueryFacet, QueryIR, RetrievalMethod
 from omnireach.planner import KnowledgeBase
 
+_AI_CONTEXT_RE = re.compile(
+    r"(?<![a-z0-9])(ai|llm|agent|mcp|rag|claude|gpt|codex|cursor|deepseek|gemini|grok|qwen|openai|anthropic|workbuddy)(?![a-z0-9])|人工智能|大模型|智能体|豆包",
+    re.I,
+)
+
 
 def _since_date_str(window: str | None, now: datetime | None = None) -> str | None:
     if not window or window == "all":
@@ -94,6 +99,8 @@ class DialectCompiler:
 
     def compile_plan(self, intent: QueryIR, now: datetime | None = None) -> list[CompiledRoute]:
         routes: list[CompiledRoute] = []
+        intent_text = " ".join(x for x in (intent.raw_query, intent.objective) if x)
+        ai_context = bool(_AI_CONTEXT_RE.search(intent_text))
         for plat_id in intent.platforms:
             plat_cfg = self.kb.platforms.get(plat_id)
             if not plat_cfg:
@@ -159,6 +166,7 @@ class DialectCompiler:
                                 constraints=intent.constraints,
                                 max_window_days=prov.get("max_window_days") or plat_cfg.get("max_window_days"),
                                 now=now,
+                                ai_context=ai_context,
                             )
                             params["operation"] = intent.operation
                             lane = "metered" if tier in (2, 3) and gear == 4 else ("browser" if gear in (2, 3) else "fast")
@@ -227,6 +235,7 @@ class DialectCompiler:
         constraints: QueryConstraints,
         max_window_days: int | None = None,
         now: datetime | None = None,
+        ai_context: bool = False,
     ) -> tuple[str, dict[str, Any], dict[str, str]]:
         """Compile abstract constraints into exact endpoint-native syntax (Codex P0 patch §4.4)."""
         since_date = _since_date_str(constraints.published_within, now=now)
@@ -404,7 +413,12 @@ class DialectCompiler:
         # 9. Chinese short-query social platforms (Xiaohongshu, Douyin, Bilibili, Sogou WeChat)
         if dialect in ("xhs_short", "douyin_short", "bilibili_cli", "wechat_sogou"):
             short_q = term
-            if dialect in ("xhs_short", "douyin_short", "bilibili_cli") and not re.search(r"AI|智能|大模型|Claude|GPT|Codex|Agent", short_q, re.I):
+            if (
+                ai_context
+                and short_q
+                and dialect in ("xhs_short", "douyin_short", "bilibili_cli")
+                and not _AI_CONTEXT_RE.search(short_q)
+            ):
                 short_q = f"AI {short_q}"
             if dialect == "xhs_short":
                 pw = str(constraints.published_within or "").strip().lower()
