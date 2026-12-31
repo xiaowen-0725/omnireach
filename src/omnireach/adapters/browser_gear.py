@@ -46,10 +46,11 @@ def is_ego_lite_running() -> bool:
         return False
 
 
-def _build_target_url_and_extractor(route: CompiledRoute) -> tuple[str, str]:
+def _build_target_url_and_extractor(route: CompiledRoute) -> tuple[str, str, str]:
     q_enc = quote(route.compiled_query)
     if route.platform == "x":
         url = f"https://x.com/search?q={q_enc}&src=typed_query&f=top"
+        wait_expr = """() => document.querySelectorAll('article[data-testid="tweet"]').length > 0 || /Sign in to X|Log in to X|No results for|没有关于|没有找到|无结果/i.test(document.body?.innerText || "")"""
         js_fn = """
         ({ limit }) => {
           const bodySample = (document.body?.innerText || "").slice(0, 1600);
@@ -87,56 +88,99 @@ def _build_target_url_and_extractor(route: CompiledRoute) -> tuple[str, str]:
           return { bodySample, items };
         }
         """
-        return url, js_fn
+        return url, wait_expr, js_fn
 
     if route.platform == "xiaohongshu":
         url = f"https://www.xiaohongshu.com/search_result?keyword={q_enc}&source=web_search_result_notes"
+        wait_expr = """() => document.querySelectorAll("section.note-item").length > 0 || /登录后查看|扫码登录|没有找到相关/.test(document.body?.innerText || "")"""
         js_fn = """
         ({ limit }) => {
           const bodySample = (document.body?.innerText || "").slice(0, 1600);
-          const cards = [...document.querySelectorAll("section.note-item")].slice(0, limit);
-          const items = cards.map((el) => {
-            const title = el.querySelector(".title, a.title")?.textContent?.trim() || "";
-            const linkEl = el.querySelector('a[href*="/explore/"], a[href*="/search_result/"]') || el.querySelector("a");
-            const author = el.querySelector(".author .name, .name")?.textContent?.trim() || "";
-            const likes = el.querySelector(".like-wrapper .count, .count")?.textContent?.trim() || null;
-            return {
+          const cards = [...document.querySelectorAll("section.note-item")].slice(0, limit * 2);
+          const items = [];
+          for (const el of cards) {
+            const title = (el.querySelector(".title, a.title span, .footer .title")?.textContent || "").trim();
+            const exploreLink = el.querySelector('a[href*="/explore/"]')?.href || "";
+            const tokenLink = el.querySelector('a.title[href*="xsec_token"], a[href*="xsec_token"]')?.href || "";
+            let finalUrl = exploreLink || tokenLink;
+            if (exploreLink && tokenLink) {
+              try {
+                const tok = new URL(tokenLink).searchParams.get("xsec_token");
+                if (tok) finalUrl = `${exploreLink}?xsec_token=${encodeURIComponent(tok)}`;
+              } catch (_) {}
+            }
+            const authorLink = el.querySelector('a.author[href*="/user/profile/"]');
+            const authorIdMatch = (authorLink?.href || "").match(/\\/user\\/profile\\/([0-9a-fA-F]+)/);
+            const authorName = (el.querySelector(".author .name, .author-wrapper .name, .name")?.textContent || "").trim();
+            const timeText = (el.querySelector(".time")?.textContent || "").trim() || null;
+            const likes = (el.querySelector(".like-wrapper .count, .count")?.textContent || "").trim() || null;
+            if (!title || !finalUrl) continue;
+            items.push({
               title,
               excerpt: title,
-              url: linkEl ? linkEl.href : "",
-              author,
+              url: finalUrl,
+              author: authorName,
+              author_id: authorIdMatch ? authorIdMatch[1] : null,
+              published_at: timeText,
               likes,
-            };
-          }).filter((x) => x.title && x.url);
+            });
+            if (items.length >= limit) break;
+          }
           return { bodySample, items };
         }
         """
-        return url, js_fn
+        return url, wait_expr, js_fn
 
     if route.platform == "douyin":
         url = f"https://www.douyin.com/search/{q_enc}?type=video"
+        wait_expr = """() => document.querySelectorAll('a[href*="/video/"]').length > 0 || /扫码登录|验证码|502 Bad Gateway|没有找到/.test(document.body?.innerText || "")"""
         js_fn = """
         ({ limit }) => {
           const bodySample = (document.body?.innerText || "").slice(0, 1600);
-          const links = [...document.querySelectorAll('a[href*="/video/"]')].slice(0, limit);
-          const items = links.map((a) => {
+          const links = [...document.querySelectorAll('a[href*="/video/"]')];
+          const items = [];
+          const seen = new Set();
+          for (const a of links) {
+            const href = a.href || "";
+            if (!href || seen.has(href)) continue;
+            seen.add(href);
             const card = a.closest("li") || a;
-            const txt = (card.innerText || a.innerText || "").trim();
-            const lines = txt.split("\\n").map((s) => s.trim()).filter(Boolean);
-            return {
-              title: lines[0] || txt.slice(0, 100),
-              excerpt: lines.slice(0, 3).join(" · "),
-              url: a.href,
-              author: lines.find((l) => l.startsWith("@"))?.slice(1) || null,
-            };
-          }).filter((x) => x.url && x.title);
+            const lines = (card.innerText || a.innerText || "").split("\\n").map(s => s.trim()).filter(Boolean);
+            let likes = null;
+            let title = "";
+            let author = null;
+            for (const ln of lines) {
+              if (ln === "合集" || /^\\d{1,2}:\\d{2}(?::\\d{2})?$/.test(ln)) continue;
+              if (likes === null && /^\\d+(?:\\.\\d+)?[万wWkK]?$/.test(ln)) {
+                likes = ln;
+                continue;
+              }
+              if (ln.startsWith("@")) {
+                if (!author) author = ln.slice(1).trim();
+                continue;
+              }
+              if (!title && ln.length >= 4 && !/^\\d+(?:天|周|小时|分钟|个月|年)前$/.test(ln)) {
+                title = ln;
+              }
+            }
+            if (!title) continue;
+            items.push({
+              title: title.slice(0, 140),
+              excerpt: title,
+              url: href,
+              author,
+              likes,
+            });
+            if (items.length >= limit) break;
+          }
           return { bodySample, items };
         }
         """
-        return url, js_fn
+        return url, wait_expr, js_fn
 
     if route.platform == "tophub":
         url = "https://tophub.today/hot"
+        wait_expr = """() => document.querySelectorAll(".medium-txt a[href^='http'], .cc-cd-cb-l a[href^='http']").length > 0"""
         js_fn = """
         ({ limit }) => {
           const bodySample = (document.body?.innerText || "").slice(0, 1600);
@@ -158,10 +202,11 @@ def _build_target_url_and_extractor(route: CompiledRoute) -> tuple[str, str]:
           return { bodySample, items };
         }
         """
-        return url, js_fn
+        return url, wait_expr, js_fn
 
     # Default: Sogou WeChat MP search (`wechat_mp`)
     url = f"https://weixin.sogou.com/weixin?type=2&query={q_enc}"
+    wait_expr = """() => document.querySelectorAll("ul.news-list > li").length > 0 || /验证码|没有找到|访问过于频繁/.test(document.body?.innerText || "")"""
     js_fn = """
     ({ limit }) => {
       const bodySample = (document.body?.innerText || "").slice(0, 1600);
@@ -180,7 +225,7 @@ def _build_target_url_and_extractor(route: CompiledRoute) -> tuple[str, str]:
       return { bodySample, items };
     }
     """
-    return url, js_fn
+    return url, wait_expr, js_fn
 
 
 def _finish_ego_space(space_name: str) -> None:
@@ -209,7 +254,7 @@ def run_ego_browser(route: CompiledRoute, ctx: ExecutionContext) -> AdapterRespo
         )
 
     limit = min(15, int(route.params.get("limit") or 12))
-    target_url, extractor_fn = _build_target_url_and_extractor(route)
+    target_url, wait_expr, extractor_fn = _build_target_url_and_extractor(route)
     space_name = f"omnireach-{ctx.run_id[-6:]}-{route.platform}"
 
     round1_js = f"""
@@ -222,9 +267,9 @@ try {{
 }}
 try {{
   await page.waitForFunction(
-    () => (document.body?.innerText || "").trim().length > 140 || document.querySelectorAll("article, section.note-item, .medium-txt a, ul.news-list > li, a[href*='/video/']").length > 0,
+    {wait_expr.strip()},
     undefined,
-    {{ timeout: 4500 }}
+    {{ timeout: 7500 }}
   );
 }} catch (_e) {{}}
 const currentUrl = await page.url();
@@ -272,7 +317,7 @@ console.log("__OMNIREACH_JSON__" + JSON.stringify(data));
         # Also detect generic sign-in walls on X / Xiaohongshu / Douyin when 0 cards mounted
         if any(w in body_sample for w in ("Sign in to X", "Log in to X", "登录后查看", "登录探索更多", "扫码登录", "验证码")):
             return AdapterResponse(raw_text=body_sample, error_status=AttemptStatus.AUTH_REQUIRED, error_detail="Browser session not logged in on target site")
-        explicit_zero = any(z in body_sample for z in ("没有找到", "未找到相关", "No results for", "换个词试试"))
+        explicit_zero = any(z in body_sample for z in ("没有找到", "未找到相关", "没有关于", "无结果", "No results for", "换个词试试"))
         if not explicit_zero:
             return AdapterResponse(
                 raw_text=body_sample,
@@ -299,11 +344,12 @@ console.log("__OMNIREACH_JSON__" + JSON.stringify(data));
             url=r_url,
             title=r_title,
             excerpt=str(r.get("excerpt") or ""),
+            author_id=str(r.get("author_id") or "") or None,
             author_name=str(r.get("author") or "") or None,
             author_handle=str(r.get("handle") or "") or None,
             published_at=pub_ts,
             raw_metrics={
-                "likes": _extract_leading_metric(r.get("likes")),
+                "likes": _extract_leading_metric(r.get("likes")) if route.platform == "x" else r.get("likes"),
                 "comments": _extract_leading_metric(r.get("comments")),
                 "shares": _extract_leading_metric(r.get("shares")),
                 "views": _extract_leading_metric(r.get("views")),

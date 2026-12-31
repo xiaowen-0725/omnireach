@@ -244,7 +244,8 @@ class DialectCompiler:
 
         # 1. X Web GraphQL (`OpenCLI` / Browser): uses `min_faves:` and `-filter:replies`
         if dialect == "x_web_graphql":
-            parts = [f'"{term}"' if " " in term and not term.startswith('"') else term]
+            word_cnt = len(term.split())
+            parts = [f'"{term}"' if word_cnt == 2 and not term.startswith('"') else term]
             if constraints.min_likes:
                 parts.append(f"min_faves:{int(constraints.min_likes)}")
                 report["min_likes"] = "native"
@@ -263,7 +264,8 @@ class DialectCompiler:
 
         # 2. X Official / v2-compatible API: uses `min_likes:` and `-is:reply` + `start_time`
         if dialect == "x_api_v2":
-            parts = [f'"{term}"' if " " in term and not term.startswith('"') else term]
+            word_cnt = len(term.split())
+            parts = [f'"{term}"' if word_cnt == 2 and not term.startswith('"') else term]
             if constraints.min_likes:
                 parts.append(f"min_likes:{int(constraints.min_likes)}")
                 report["min_likes"] = "native"
